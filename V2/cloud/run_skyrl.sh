@@ -9,6 +9,7 @@
 # Writes $WORK/logs/<RUN>_<STEPS>_<RESUME>.log, .gpu.csv (nvidia-smi every 5 s) and appends <RUN>.timing.
 set -euo pipefail
 WORK="${WORK:-$HOME}"; REPO="$WORK/rl-gains-in-clinical-tasks"; SKY="${SKY:-$WORK/SkyRL}"; PY="$SKY/.venv/bin/python"
+export PATH="$SKY/.venv/bin:$PATH"   # ninja etc. for vLLM/FlashInfer JIT kernels (TP>1 all-reduce)
 M="${M:-$WORK/models}"; ENV="${ENV:-agentclinic}"
 MODEL="${MODEL:-$M/medgemma4b_text}"; RUN="${RUN:-smoke_4b}"; STEPS="${STEPS:-2}"; RESUME="${RESUME:-none}"
 CKPT="${CKPT:-$WORK/ckpts/$RUN}"; TP="${TP:-1}"; BATCH="${BATCH:-4}"; NSAMP="${NSAMP:-8}"; CKPT_INT="${CKPT_INT:-1}"

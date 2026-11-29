@@ -5,6 +5,7 @@
 # Usage: WORK=/workspace [SKY=/root/local/SkyRL M=/root/local/models] [FMT=chat] bash V2/cloud/eval_27b_baseline.sh
 set -euo pipefail
 WORK="${WORK:-/workspace}"; SKY="${SKY:-$WORK/SkyRL}"; PY="$SKY/.venv/bin/python"; M="${M:-$WORK/models}"
+export PATH="$SKY/.venv/bin:$PATH"   # ninja etc. for vLLM/FlashInfer JIT kernels (TP>1 all-reduce)
 FMT="${FMT:-chat}"; WORKERS="${WORKERS:-16}"; REPO="$WORK/rl-gains-in-clinical-tasks"; LOG="$WORK/logs"; mkdir -p "$LOG"
 curl -sf localhost:8101/v1/models >/dev/null || { echo "Qwen aux (:8101) down" >&2; exit 1; }
 if ! curl -sf localhost:8102/v1/models >/dev/null; then
