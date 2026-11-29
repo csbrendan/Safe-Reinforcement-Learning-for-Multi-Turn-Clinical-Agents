@@ -6,6 +6,7 @@
 # Knobs: MODEL  NT (train GPUs, default all but last)  TP (vLLM TP per engine)  STEPS  RESUME=none|latest  RUN
 #        CKPT  BATCH (cases/step)  NSAMP (rollouts/case)  CKPT_INT  GPU_UTIL  KL_COEF (0 = no KL, no ref model)
 #        SKY / M (staged local copies, see stage_local.sh)  MAX_GEN (tokens per doctor turn)
+#        ADAPTER_ONLY_CKPT=1 (save LoRA + optimizer/scheduler/RNG/trainer state only; validate on GPU first)
 # Writes $WORK/logs/<RUN>_<STEPS>_<RESUME>.log, .gpu.csv (nvidia-smi every 5 s) and appends <RUN>.timing.
 set -euo pipefail
 WORK="${WORK:-$HOME}"; REPO="$WORK/rl-gains-in-clinical-tasks"; SKY="${SKY:-$WORK/SkyRL}"; PY="$SKY/.venv/bin/python"
@@ -23,6 +24,11 @@ NG=$(nvidia-smi -L | wc -l); NT="${NT:-$(( NG - 1 ))}"
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $(( NT - 1 )))
 cd "$REPO"; export PYTHONPATH="$REPO" HF_HOME="$WORK/hf" V2_SDBENCH_DIR="$WORK/v2_bench/sdbench" \
   AGENTCLINIC_DIR="$WORK/v2_bench/AgentClinic"
+# Adapter-only checkpoints (V2/skyrl/adapter_ckpt.py): opt-in until validated on the FSDP2 multi-GPU path.
+if [[ "${ADAPTER_ONLY_CKPT:-0}" == 1 ]]; then
+  export V2_ADAPTER_ONLY_CKPT=1 PYTHONPATH="$REPO/V2/skyrl/site:$PYTHONPATH"
+  echo "adapter-only checkpoints ON (look for '[v2-adapter-ckpt] patched' in the worker logs)"
+fi
 curl -sf localhost:8101/v1/models >/dev/null || { echo "aux server (Qwen3-8B :8101) down" >&2; exit 1; }
 mkdir -p "$WORK/logs" "$WORK/data"
 

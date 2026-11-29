@@ -1,0 +1,21 @@
+"""Loaded automatically by every Python process whose PYTHONPATH includes V2/skyrl/site (run_skyrl.sh adds it only
+when ADAPTER_ONLY_CKPT=1). Installs the adapter-only checkpoint patch (V2/skyrl/adapter_ckpt.py) in Ray workers, then
+chains to any other sitecustomize further down sys.path so we never shadow one."""
+import importlib.machinery
+import importlib.util
+import os
+import sys
+
+_here = os.path.dirname(os.path.abspath(__file__))
+if os.environ.get("V2_ADAPTER_ONLY_CKPT") == "1":
+    try:
+        from V2.skyrl.adapter_ckpt import install_import_hook
+        install_import_hook()
+    except Exception as e:  # never break interpreter start-up
+        print(f"[v2-adapter-ckpt] hook NOT installed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+_rest = [p for p in sys.path if os.path.abspath(p or ".") != _here]
+_spec = importlib.machinery.PathFinder.find_spec("sitecustomize", _rest)
+if _spec is not None and _spec.origin and os.path.dirname(os.path.abspath(_spec.origin)) != _here:
+    _mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
