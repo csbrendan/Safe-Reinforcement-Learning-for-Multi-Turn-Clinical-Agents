@@ -1,116 +1,154 @@
-# RunPod feasibility log, 2026-11-29
+# RunPod feasibility: 27B multi-turn GRPO on AgentClinic (2026-11-29)
 
 **Question:** can RunPod reliably and economically run V2's multi-turn GRPO with MedGemma 27B?
 
-**Setup:**
-- RunPod Secure Cloud: 4× H100 80 GB SXM with NVLink, EUR-IS-1 (Iceland), $17.59/hr, 500 GB network volume at
-  `/workspace`.
-- SkyRL `6279604` with torch 2.14 / CUDA 13, vLLM 0.33, Ray 2.57. Host driver 595.
-- Data: AgentClinic-MedQA **validation cases only**; the 138 test cases stay sealed. Adapters are disposable.
-- Env roles (patient, measurement agent, moderator): self-hosted Qwen3-8B on GPU 3. No external APIs.
-- **Budget:** $250 total for pod time, counted from 10:16 PST.
+**Answer: yes, at small batch, with three engineering caveats** (§5):
+- checkpoints save the full model;
+- memory headroom is about 3 GiB;
+- each launch carries about 7 minutes of fixed start-up.
 
-## Milestone 1: 4B multi-turn GRPO smoke + checkpoint recovery — PASSED (11:34 PST)
+Today's RL adapters are feasibility artifacts only. They were trained on AgentClinic **validation** cases; the 138
+test cases stayed sealed.
 
-`ENV=agentclinic RUN=ac_smoke_4b BATCH=3 NSAMP=4 bash V2/cloud/smoke_4b.sh`, LoRA r32/α64, lr 1e-5, no KL. Phase 1
-ran 2 fresh steps with a checkpoint after each. Phase 2 resumed with `resume_mode=latest` and ran step 3.
+## Setup
 
-| Check | Result |
+- **Pod:** RunPod Secure Cloud, 4× H100 80 GB SXM with NVLink, EUR-IS-1 (Iceland), $17.59/hr, plus a 500 GB network
+  volume ($35/month).
+- **Stack:** SkyRL `6279604` (torch 2.14 / CUDA 13, vLLM 0.33, Ray 2.57); host driver 595.
+- **Placement:** GPUs 0–2 train. Each holds one vLLM engine, which sleeps during training, plus one FSDP shard.
+  GPU 3 runs Qwen3-8B as patient, measurement agent and moderator. No external APIs.
+- **Code:**
+  - env: `tasks/v2_agentclinic/skyrl_env.py`;
+  - runner: `V2/cloud/run_skyrl.sh`;
+  - session staging: `V2/cloud/stage_local.sh`;
+  - template patch: `V2/skyrl/patch_gemma_template.py`.
+- **Artifacts:** `V2/agentclinic_runs/artifacts/2026-11-29/runpod/`. Raw logs, which contain container IDs and paths,
+  are kept on Spark 2 only, in `results/v2_cloud/runpod_20261129/`.
+
+## 1. Milestones
+
+| # | Milestone | Result |
+|---|---|---|
+| 1 | 4B multi-turn GRPO smoke + resume | **Passed** (11:34 PST) |
+| 2 | 27B inference smoke | **Passed** (12:57). vLLM TP=2 server, frozen eval protocol, 0 errors |
+| 3 | **27B multi-turn GRPO smoke** (2 steps × 12 episodes) | **Passed** (13:19) |
+| 4 | **27B pilot**: 12 steps × 48 episodes, KL on, checkpoint every 4 | **Passed** (14:03) |
+| 5 | **Crash recovery**: SIGKILL mid-step 6, then `resume_mode=latest` | **Passed**: "Resuming from global_step: 4", steps 5–12 completed |
+| 6 | 27B prompting-only baseline, all 50 validation cases | **Done** (14:06); see `V2/agentclinic_runs/baseline_comparison.md` |
+
+## 2. 27B pilot measurements
+
+**Config:** BATCH=6 cases × NSAMP=8 rollouts (48 episodes per step); LoRA r32/α64; lr 1e-5; KL loss coefficient
+0.001 with a reference model; `GPU_UTIL=0.90`; context cap 8,192. Per-step data:
+`artifacts/2026-11-29/runpod/pilot27b_steps.csv`.
+
+| Metric | Steady state (steps 2–12) | Notes |
+|---|---|---|
+| Step time | **74–95 s**; **~139 s on checkpoint steps** | The first step after each launch is ~95 s (train warm-up 45 s) |
+| Generate 48 multi-turn episodes | 30–43 s | ~1,250–1,450 tokens per episode (max 2,887) |
+| Reference-model forward (KL) | 8.6–10 s | Only needed with KL on |
+| Policy train (FSDP over 3 GPUs) | 26–29 s | |
+| Weight sync (LoRA, colocated) | 5.0–7.3 s | |
+| Checkpoint save | ~60 s per save, **56 GB** each | Full model shards plus optimizer plus adapter (§5.1) |
+| Trainer throughput | **850–970 tokens/s per GPU** | 510–550 on warm-up steps |
+| Reward (strict moderator) | 0.44–0.77, no trend | Not expected to improve in 12 steps; pass@8 mostly 1.0 |
+| KL to the reference | **0.003–0.006** | Moving, as it should |
+| Gradient norm | **0.06–0.17** | No spikes |
+| Clip ratio | 0.0001–0.0012 | |
+| Entropy | 0.52–0.57, stable | |
+| **Rollout/trainer log-prob gap** | **0.032–0.046 mean** (max 1.7–5.8) | At the bf16 floor (§4) |
+| Peak GPU memory | **77.0–77.4 GiB of 80** (GPUs 0–2); 43.4 GiB (GPU 3) | 75 GiB without KL / the reference model |
+| GPU utilisation | Training GPUs 61–68% while busy (33–35% overall, including start-up); **GPU 3 (env) 97% while busy** | The env model saturates during generation |
+
+**Crash recovery:**
+- Hard kill (SIGKILL plus `ray stop --force`) at 21:38:03 UTC, during step 6.
+- The latest checkpoint was step 4, so step 5's work was lost, as expected.
+- The relaunch with the same command and `RESUME=latest` logged "Resuming from global_step: 4", redid step 5 with new
+  rollouts and finished step 12.
+- Recovery overhead: one relaunch (~7 min start-up) plus the lost partial work since the last checkpoint.
+
+## 3. Cost: actual vs projected
+
+| Item | Actual |
 |---|---|
-| Rollout generation | 36 multi-turn episodes, 10–20 s each on the pod (vs ~15 min per episode on Spark 2) |
-| Reward computation | Strict moderator reward. Mean 0.17, 0.50 and 0.58 over steps 1–3; nonzero variance within groups (e.g. case 13: 1, 0, 1, 0) |
-| Gradient update | grad norm 0.13–0.21, policy loss 0.018–0.048, clip ratio 0.008–0.03 |
-| Weight sync (colocated, LoRA) | 2.0–3.1 s per step |
-| Checkpoint save | 12–25 s per step to `/workspace`. Phase 2 logged "Resuming from global_step: 2" and the latest step is 3. `max_ckpts_to_keep=2` pruned step 1 |
-| Step time (12 episodes) | 32–56 s: generate ~12 s, policy train 4–15 s, sync 3–4 s, checkpoint 12–25 s |
-| Throughput | 350–1,550 tokens/s per GPU (trainer) |
-| Peak memory | GPUs 0–2: 49 GiB (vLLM at 0.6 utilisation plus FSDP). GPU 3 (aux): 64 GiB |
-| Launch overhead | ~7 min per launch from local disk (476 s for 2 steps). Each restart pays it again |
+| Pod time 10:16–14:07 PST (all of today's work after the $250 cap was set) | 3.85 h × $17.59 ≈ **$68** |
+| Pod time since launch (09:22 PST, including idle and bootstrap) | ~4.75 h ≈ **$84** |
+| Network volume | $35/month while it exists (holds ~131 GB of disposable checkpoints) |
+| Pilot only (two launches, 12 steps plus crash) | 2,569 s wall ≈ $12.6 |
 
-**Issues found and fixed** (none are specific to RunPod):
-1. **Network volume.** It reads at 177 MB/s; local disk does 4–10 GB/s. The first launch from `/workspace` took
-   more than 15 min to load weights. Fix: `V2/cloud/stage_local.sh` copies the SkyRL env (~7 min) and the models
-   (4B: 70 s) to local disk each session.
-2. **Silent batch trimming.** SkyRL drops whole prompts until BATCH×NSAMP divides the data-parallel size. With
-   BATCH=2, NSAMP=4 on 3 GPUs that left zero prompts and an empty-batch crash. `run_skyrl.sh` now refuses uneven
-   configs.
-3. **Gemma chat template.** SkyRL tokenises observations as user-after-user, which Gemma's template rejects. Fix:
-   `V2/skyrl/patch_gemma_template.py` writes a training-only template, on the staged copy only, without the
-   alternation guard. It is verified to render alternating conversations byte-identically.
+**Projection for 100 training steps at this batch** (48 episodes per step, KL on, checkpoint every 10):
+- 100 × ~85 s, plus 10 × ~60 s of checkpointing, plus ~7 min start-up ≈ **2.6 h ≈ $46**.
+- Without KL: about $40.
+- With adapter-only checkpoints: about $37.
 
-**Open issues:**
-- **Rollout/trainer log-prob mismatch.** The mean absolute gap between vLLM's log-probs and the trainer's is
-  **0.16 nats** (max 6.8). FlashAttention 2.8.3 is installed and in use. Diagnose before any real experiment, since
-  it biases the importance ratios. Leads: bf16 numerics, Gemma 3 sliding window (episodes are 1.1–1.8K tokens,
-  window 1,024), sampling at temperature 1.
-  - **Probe at 12:58 PST:** vLLM scored four real 1.7–2.2K-token 4B rollout transcripts token by token; Hugging Face
-    then rescored the same token IDs (`lp_probe.py`). Mean absolute gap: **0.040 / 0.038 / 0.042** for FA2 / SDPA /
-    eager below position 1,024, and **0.029 / 0.029 / 0.030** above it.
-    - Sliding window and attention implementation are **ruled out**. Pure prefill numerics sit at the normal bf16
-      floor (~0.03–0.04).
-    - The training gap (0.16) is 4–5× that floor. SkyRL's EOS appending is ruled out: it only applies to stop strings,
-      and we use stop token IDs, which vLLM keeps in the output.
-    - **Next suspects:** vLLM's decode path versus the trainer's single forward pass (batched decode kernels, CUDA
-      graphs, LoRA kernels), and outlier tokens (max 6.8). Next test: per-token diffs, e.g. the first token of each
-      turn. Mitigation if it persists: truncated importance sampling.
-  - **Formatting note, not a mismatch:** SkyRL stitches turns as `<end_of_turn><start_of_turn>user` without the
-    template's newline. Both sides see the same IDs, so it doesn't cause a mismatch, but it is a small deviation
-    from Gemma's template.
-- **Checkpoints save the full model.** A 4B checkpoint is about 9.5 GB: 3 × 3.0 GB FSDP model shards, 0.45 GB of
-  optimizer state and a 1 MB LoRA adapter. Projected 27B: ~55–60 GB per checkpoint, so 2 kept checkpoints use
-  ~120 GB of the 500 GB volume, and saving takes minutes. Look for a LoRA-only save option before the real runs.
-- **Metrics scrapers.** SkyRL's Ray GPU and vLLM metrics scrapers fail in the pod (`-1` metrics port). GPU
-  utilisation and memory come from our own `nvidia-smi` sampling (`<run>.gpu.csv`) instead.
+This matches the earlier $45–50 estimate made from the smoke test.
 
-**Cost so far:** about $25 (10:16–11:36 PST).
+## 4. Log-prob agreement (correctness)
 
-## Milestone 2: 27B inference smoke — PASSED (12:57 PST)
+| Setting | Mean abs gap | Source |
+|---|---|---|
+| 27B training (SkyRL, pod) | **0.030–0.046** | Smoke + pilot |
+| 4B training (SkyRL, pod) | **0.16** (max 6.8) | 4B smoke |
+| 4B, vLLM 0.33 prefill vs HF (FA2 / SDPA / eager), real transcripts, pod | 0.029–0.042 | `lp_probe.py` |
+| 4B, vLLM 0.20 **decode** (temp 1) vs HF SDPA, Spark 2 | 0.023 (first token of turn 0.046) | `lp_decode.py`, offline |
 
-- **Weights:** downloaded straight to local disk in 27 s (51 GB). eos is `[1, 106]`.
-- **Server:** vLLM TP=2 on GPUs 0–1 came up in 151 s once `ninja` was on PATH. The first launch failed because
-  FlashInfer JIT-compiles an all-reduce kernel for TP>1.
-- **Episodes:** 22 prompting-only episodes, frozen chat protocol, Qwen3-8B env, 15–28 s each, 0 errors. The full
-  50-case baseline was paused here; it resumes from these 22.
-- **Preliminary results** (first 22 validation cases by id, not a random sample):
-  - 15 / 22 correct;
-  - 18 / 22 autonomous commits;
-  - tests used in 22 / 22 (mean 4.4);
-  - mean 10.6 questions;
-  - 0 role violations.
+**Ruled out for the 4B gap:**
+- Gemma 3 sliding window: no position effect across the 1,024-token boundary.
+- Attention implementation: FA2 = SDPA = eager.
+- SkyRL EOS appending: stop *token* IDs are kept by vLLM.
+- The 4B checkpoint's 64 extra vocabulary rows (262,208 vs 262,144): zero probability mass.
+- vLLM backend selection: FLASH_ATTN for both 4B and 27B.
 
-## Milestone 3: 27B multi-turn GRPO training smoke — PASSED (13:19 PST)
+**Remaining candidates**, both of which need the pod's exact stack:
+- vLLM 0.33's decode kernels at head_dim 256 (4B), against 128 (27B);
+- the trainer's handling of the re-saved 4B text checkpoint: tied embeddings under FSDP plus LoRA, and the
+  transformers-5 config format.
 
-**Run:** `RUN=ac_smoke_27b MODEL=medgemma-27b-text-it NT=3 TP=1 BATCH=3 NSAMP=4 STEPS=2 GPU_UTIL=0.90
-MAX_MODEL_LEN=8192 MAX_INPUT=7800 CKPT_INT=1`, LoRA r32/α64, no KL.
-- Training GPUs 0–2 each hold one vLLM engine (full 51 GB weights, sleeping during training) and an FSDP shard.
-- Qwen3-8B env runs on GPU 3.
+**Next test** (~10 min, next time a pod is up): the 4B smoke with `VLLM_ATTENTION_BACKEND=TRITON_ATTN`. If the gap
+drops, it's the kernel. If it doesn't, dump per-token rollout and trainer log-probs. 27B, the target model, is not
+affected.
 
-| Check | Result |
-|---|---|
-| Rollout generation | 24 multi-turn episodes; 28–31 s per step of 12 episodes |
-| Reward | Mean 0.50 at step 1. Within-group variance in 4 of 6 cases; cases 13 and 110 were 4/4 correct (zero advantage) |
-| Gradient update | grad norm 0.26; `train_critic_and_policy` 8.5–30.9 s |
-| Weight sync | 6.3–8.7 s (transfer 4.6–5.5 s) |
-| Checkpoint | **56 GB** per step (full model shards); 54–67 s to save to `/workspace` |
-| Peak memory | **75.1–75.5 GiB** of 80 per training GPU; 43 GiB on GPU 3 |
-| **Rollout/trainer log-prob gap** | **0.030–0.032 mean (max 0.9–1.3): the bf16 floor**. The 0.16 gap is specific to 4B |
-| Wall time | 853 s for 2 steps, including about 7 min of start-up |
+**Formatting note:** SkyRL stitches turns as `<end_of_turn><start_of_turn>user` without the template's newline.
+Both sides see the same IDs, so this is not a mismatch, but it is a deviation from Gemma's template.
 
-**Failed first launch:** at `GPU_UTIL=0.80` with a 16K context, vLLM had 6.3 GiB of KV cache against 8.76 GiB needed
-for one sequence. Fixed by capping context at 8K (our episodes are at most about 6.5K tokens) and raising
-`GPU_UTIL` to 0.90.
+## 5. Bottlenecks and recommendations
 
-## (superseded) Milestone 2 blocker: HF token (11:36 PST)
+1. **Adapter-only checkpointing** (largest saving). SkyRL's FSDP save (`fsdp_strategy.save_checkpoint`) writes
+   `save_model.state_dict()`, which is the base model plus LoRA: 56 GB and ~60 s per save at 27B. Proposed patch:
+   - Save only `requires_grad` (LoRA) tensors plus optimizer, scheduler and RNG state.
+   - On resume, build the base model from `model.path` and load the adapter and optimizer non-strictly.
+   - Expected size: ~1 GB per checkpoint (r32 adapter ≈ 0.2–0.3 GB, plus fp32 Adam moments).
+   - This makes checkpointing every few steps cheap, and S3 off-site copies practical.
+   - Validate with the same SIGKILL test.
+2. **Memory headroom** is ~3 GiB per training GPU with KL on (77.4 / 80). Options:
+   - (a) no KL / no reference model, matching the planned arms (75 GiB);
+   - (b) a lower `GPU_UTIL` with a smaller context cap (episodes are ≤ 2.9K tokens; 8K is generous);
+   - (c) TP=2 engines on 4 training GPUs, with the env model on a 5th GPU or on CPU-offloaded Qwen. That needs an
+     8-GPU node;
+   - (d) FSDP CPU offload of optimizer state.
+   - Larger batches or 27B full-length SD-Bench contexts will need (c) or an 8× H100/H200 node.
+3. **Throughput:**
+   - **Env model:** GPU 3 is at 97% during generation. Raise vLLM's `max_num_seqs` and batched tokens, or give the
+     env model a second GPU on an 8-GPU node.
+   - **Generation and training are serial** (colocated). Async/off-policy SkyRL modes or a disaggregated rollout
+     node would overlap them.
+   - **Start-up:**
+     - stage the SkyRL env and weights to local NVMe once per pod session (done: ~8 min);
+     - keep long-running jobs in one launch;
+     - the ~7 min Ray/vLLM start-up is paid per launch, not per step.
+   - **Checkpoint interval:** every 10–20 steps until adapter-only saves exist.
+4. **Network volume** reads at 177 MB/s and **ignores chmod**. Use it for checkpoints and logs only; keep secrets
+   and the hot env on local disk.
+5. **Region:** EUR-IS-1 is fine for open data. MIMIC work later needs a US region and a PhysioNet DUA review of
+   third-party GPU hosts.
 
-Resolved 12:38 PST: the token was on Spark 2; it was sent over SSH stdin and is kept at `/root/.secrets` (600).
+## 6. Issues hit today and fixed (all generic, none RunPod-specific)
 
-The pod has no Hugging Face token for the gated `google/medgemma-27b-text-it`. Brendan stores one with
-`WORK=/workspace bash V2/cloud/hf_token.sh store` (hidden prompt). Pushing Spark 2's local copy (54 GB) isn't viable
-over its Wi-Fi uplink; bulk SSH transfers dropped repeatedly today.
-
-**Plan once the token is stored:**
-1. Download to `/workspace` (~10 min) and stage to local disk (~5 min, plus the template patch).
-2. Prompting-only 27B baseline on the 50 validation cases (chat protocol).
-3. 27B GRPO smoke: `NT=3 TP=1`, one vLLM engine per training GPU (54 GB weights each, sleep mode while training),
-   FSDP over 3 GPUs, `engine_init_kwargs.max_model_len=16384`.
-4. Short pilot, then checkpoint recovery.
+- **Python start-up from the network volume.** Fix: `stage_local.sh`.
+- **Silent batch trimming.** SkyRL drops prompts until BATCH×NSAMP divides the DP size. Fix: the runner now refuses.
+- **Gemma chat template.** It rejected SkyRL's user-after-user observation tokenisation. Fix: training-only
+  template, verified byte-identical on alternating conversations.
+- **`ninja` not on PATH.** FlashInfer's JIT needs it for TP>1. Fix: the scripts export the venv's `bin`.
+- **27B KV cache.** Only 6.3 GiB at `GPU_UTIL` 0.8 with a 16K context. Fix: 8K cap and `GPU_UTIL` 0.9.
+- **HF token.** Found on Spark 2 and sent over SSH stdin. It lives only on pod-local disk (600), because RunPod's
+  `/workspace` ignores chmod. **Rotate it**: it is write-scoped.

@@ -93,10 +93,12 @@ score comes mostly from interface failures: the doctor writes the patient's line
 diagnosis tag. That's why chat is the primary comparison for arms A/B/C, and native is reported only as the
 upstream reference.
 
-### 27B prompting-only (chat), RunPod: partial, 22 / 50
+### 27B prompting-only (chat), RunPod H100, 50 validation cases (finished 2026-11-29 14:06 PST)
 
-First 22 validation cases by id, not a random sample: 15 / 22 correct, 18 / 22 autonomous commits, tests used in
-22 / 22 (mean 4.4), 0 role violations. The remaining 28 cases are pending.
+Accuracy **0.64** (32 / 50). Autonomous commit 0.82. Tests used in 100% of cases (mean 4.56). Mean 11.1 questions. No
+repeats, no role violations, no premature commits. The matched 4B vs 27B table, the paired test and the caveats are
+in [`baseline_comparison.md`](baseline_comparison.md). Per-run frozen configs, summaries and trajectories are in
+[`artifacts/2026-11-29/baselines/`](artifacts/2026-11-29/baselines/).
 
 ## Training-env deviations (SkyRL, `tasks/v2_agentclinic/skyrl_env.py`)
 

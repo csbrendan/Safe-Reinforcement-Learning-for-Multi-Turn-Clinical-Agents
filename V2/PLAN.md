@@ -15,6 +15,28 @@ submitted 2026-11-07) is a separate track and is NOT blocked by anything here.*
 >   are reported after grounded CPT re-pricing. See [`sdbench_azure_switch.md` §6](sdbench_azure_switch.md).
 > - Sections below that assume two Sparks are superseded where they conflict.
 
+> **Proposed 2026-11-29: MedGemma 27B as the primary V2 model, 4B as the smaller-model comparison. NOT FINAL;
+> pending Brendan's review of the results below.**
+> - **Feasibility.** 27B LoRA multi-turn GRPO runs end to end on one RunPod 4× H100 node with SkyRL (AgentClinic
+>   validation cases, self-hosted env): rollouts, reward, FSDP updates, LoRA weight sync, and checkpoint recovery
+>   after a SIGKILL. About 85 s per step at 48 episodes and about $46 per 100 steps. See
+>   [`cloud/feasibility_2026-11-29.md`](cloud/feasibility_2026-11-29.md).
+> - **Headroom.** On the same 50 AgentClinic validation cases (chat protocol, prompting only), 27B scores 0.64 and
+>   4B 0.26. Paired difference +0.38 (95% CI +0.22 to +0.54; McNemar p = 6.6e-5). 27B also gathers far better: tests
+>   in 100% of cases vs 38%, 82% autonomous commits vs 34%, no repeated questions. See
+>   [`agentclinic_runs/baseline_comparison.md`](agentclinic_runs/baseline_comparison.md).
+>   - A stronger base leaves less RL headroom on this benchmark. V1's lesson is that a strong init can saturate the
+>     behaviour (refill triage), so judge 27B's arms against its own base, on the high-risk subset and the procedure.
+>   - **4B stays** as the smaller-model comparison: it shows V1's failure modes (rote gathering, forced commitment)
+>     clearly.
+> - **Open before deciding:**
+>   1. adapter-only checkpointing (56 GB → ~1 GB per checkpoint);
+>   2. memory headroom (77 / 80 GiB with KL);
+>   3. a US region for any credentialed data;
+>   4. the 4B-only rollout/trainer log-prob gap (0.16 vs 27B's 0.03);
+>   5. which simulator the primary in-distribution experiment uses, given SD-Bench data access.
+> - Compute section: RunPod (non-Azure) is now a working option alongside the Azure plan above.
+
 ## Goal
 
 Turn the current paper into a journal-grade article (style reference: Nature Machine Intelligence) by fixing every

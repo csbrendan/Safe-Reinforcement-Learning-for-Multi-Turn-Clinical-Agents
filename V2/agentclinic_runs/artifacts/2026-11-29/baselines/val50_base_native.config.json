@@ -1,0 +1,46 @@
+{
+ "format": "native",
+ "max_infs": 20,
+ "split": "validation",
+ "prompt_sha256": "d5152ac89d218687c6fdf79d3a3c1066874ef3f00667a1a28928a44309d746cc",
+ "doctor": {
+  "model": "base",
+  "root": "/home/brendan/v2_bench/models/medgemma4b_text_v2stop",
+  "max_model_len": 16384,
+  "family": "gemma",
+  "temperature": 0.05,
+  "max_tokens": 200,
+  "seed": 1,
+  "stop_token_ids": [
+   1,
+   106
+  ],
+  "enable_thinking": null
+ },
+ "env": {
+  "model": "local-aux",
+  "root": "/home/brendan/v2_bench/models/qwen3-8b",
+  "max_model_len": 32768,
+  "family": "qwen",
+  "temperature": 0.05,
+  "max_tokens": 200,
+  "seed": 1,
+  "stop_token_ids": [
+   151643,
+   151645
+  ],
+  "enable_thinking": false,
+  "roles": [
+   "patient",
+   "measurement",
+   "moderator"
+  ]
+ },
+ "split_file_sha256": "3fe5089998e4e7768ed50ad450ff9271e20adf7ed1b5d28b9219d2f98e4b10fb",
+ "data_sha256": "d35d276481f3810f0fcb920c72f10b629ec4266d85ce5f8db1ae56467c9a5a34",
+ "upstream_commit": "b6fbe22",
+ "moderator_scoring": "strict: reply.lower() == 'yes'",
+ "workers": 8,
+ "git_commit": "96aceda4dd6ffd8e42119ccc904d544c645457f2",
+ "label": "val50_base_native"
+}

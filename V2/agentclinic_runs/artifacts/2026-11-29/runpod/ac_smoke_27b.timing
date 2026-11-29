@@ -1,0 +1,2 @@
+2026-11-29T21:03:52+00:00 run=ac_smoke_27b env=agentclinic model=medgemma-27b-text-it steps=2 resume=none nt=3 tp=1 kl=0 rc=1 wall_s=349
+2026-11-29T21:19:03+00:00 run=ac_smoke_27b env=agentclinic model=medgemma-27b-text-it steps=2 resume=none nt=3 tp=1 kl=0 rc=0 wall_s=853

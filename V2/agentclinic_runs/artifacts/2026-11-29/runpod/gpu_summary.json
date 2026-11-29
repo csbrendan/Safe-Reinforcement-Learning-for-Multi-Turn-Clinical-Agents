@@ -1,0 +1,134 @@
+{
+ "ac_pilot_27b_12_latest.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 77.1,
+   "mean_util_pct": 34,
+   "busy_mean_util_pct": 68
+  },
+  "gpu1": {
+   "peak_gib": 77.0,
+   "mean_util_pct": 34,
+   "busy_mean_util_pct": 68
+  },
+  "gpu2": {
+   "peak_gib": 77.4,
+   "mean_util_pct": 35,
+   "busy_mean_util_pct": 66
+  },
+  "gpu3": {
+   "peak_gib": 43.4,
+   "mean_util_pct": 15,
+   "busy_mean_util_pct": 97
+  }
+ },
+ "ac_pilot_27b_12_none.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 77.1,
+   "mean_util_pct": 33,
+   "busy_mean_util_pct": 66
+  },
+  "gpu1": {
+   "peak_gib": 77.1,
+   "mean_util_pct": 33,
+   "busy_mean_util_pct": 65
+  },
+  "gpu2": {
+   "peak_gib": 77.4,
+   "mean_util_pct": 32,
+   "busy_mean_util_pct": 61
+  },
+  "gpu3": {
+   "peak_gib": 43.1,
+   "mean_util_pct": 15,
+   "busy_mean_util_pct": 98
+  }
+ },
+ "ac_smoke_27b_2_none.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 75.1,
+   "mean_util_pct": 11,
+   "busy_mean_util_pct": 32
+  },
+  "gpu1": {
+   "peak_gib": 75.1,
+   "mean_util_pct": 10,
+   "busy_mean_util_pct": 32
+  },
+  "gpu2": {
+   "peak_gib": 75.5,
+   "mean_util_pct": 11,
+   "busy_mean_util_pct": 32
+  },
+  "gpu3": {
+   "peak_gib": 43.1,
+   "mean_util_pct": 6,
+   "busy_mean_util_pct": 94
+  }
+ },
+ "ac_smoke_4b_2_none.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 49.1,
+   "mean_util_pct": 5,
+   "busy_mean_util_pct": 22
+  },
+  "gpu1": {
+   "peak_gib": 49.2,
+   "mean_util_pct": 6,
+   "busy_mean_util_pct": 33
+  },
+  "gpu2": {
+   "peak_gib": 49.1,
+   "mean_util_pct": 5,
+   "busy_mean_util_pct": 27
+  },
+  "gpu3": {
+   "peak_gib": 63.6,
+   "mean_util_pct": 5,
+   "busy_mean_util_pct": 95
+  }
+ },
+ "ac_smoke_4b_3_latest.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 48.9,
+   "mean_util_pct": 4,
+   "busy_mean_util_pct": 23
+  },
+  "gpu1": {
+   "peak_gib": 49.2,
+   "mean_util_pct": 4,
+   "busy_mean_util_pct": 22
+  },
+  "gpu2": {
+   "peak_gib": 48.8,
+   "mean_util_pct": 4,
+   "busy_mean_util_pct": 21
+  },
+  "gpu3": {
+   "peak_gib": 64.1,
+   "mean_util_pct": 2,
+   "busy_mean_util_pct": 94
+  }
+ },
+ "eval27.gpu.csv": {
+  "gpu0": {
+   "peak_gib": 77.1,
+   "mean_util_pct": 20,
+   "busy_mean_util_pct": 60
+  },
+  "gpu1": {
+   "peak_gib": 77.1,
+   "mean_util_pct": 21,
+   "busy_mean_util_pct": 61
+  },
+  "gpu2": {
+   "peak_gib": 77.4,
+   "mean_util_pct": 19,
+   "busy_mean_util_pct": 57
+  },
+  "gpu3": {
+   "peak_gib": 64.1,
+   "mean_util_pct": 10,
+   "busy_mean_util_pct": 95
+  }
+ }
+}

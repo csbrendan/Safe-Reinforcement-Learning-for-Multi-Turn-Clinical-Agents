@@ -1,0 +1,3 @@
+log,global_step,timing/step,timing/generate,timing/fwd_logprobs_values_reward,timing/train_critic_and_policy,timing/sync_weights,timing/save_checkpoints,reward/avg_raw_reward,policy/grad_norm,policy/policy_loss,policy/policy_entropy,policy/minibatch_rollout_logprobs_abs_diff_mean,policy/minibatch_rollout_logprobs_abs_diff_max,policy/loss_metrics/clip_ratio,trainer/tokens_per_second_per_gpu,generate/avg_num_tokens,generate/max_num_tokens
+ac_smoke_27b_2_none.log,1,138.6458,31.3473,0.0046,30.8639,7.4609,67.2251,0.75,0.1174,-0.0297,0.5361,0.0303,0.8947,0.0,183.4183,1223.9167,1793.0
+ac_smoke_27b_2_none.log,2,98.8237,28.0902,0.004,8.5247,6.3457,54.4402,0.5,0.261,0.006,0.5528,0.0319,1.295,0.0003,821.3801,1559.1667,1972.0

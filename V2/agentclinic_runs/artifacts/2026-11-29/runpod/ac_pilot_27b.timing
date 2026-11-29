@@ -1,0 +1,2 @@
+2026-11-29T21:38:03+00:00 run=ac_pilot_27b env=agentclinic model=medgemma-27b-text-it steps=12 resume=none nt=3 tp=1 kl=0.001 rc=137 wall_s=1066
+2026-11-29T22:03:42+00:00 run=ac_pilot_27b env=agentclinic model=medgemma-27b-text-it steps=12 resume=latest nt=3 tp=1 kl=0.001 rc=0 wall_s=1503
