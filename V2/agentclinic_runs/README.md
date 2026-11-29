@@ -59,4 +59,36 @@ Accuracy here is not clinical safety, and a protocol-adherence gain is not a rea
 
 ## Results
 
-*Pending: runs started 2026-11-29.*
+### chat (primary), base MedGemma 4B, 50 validation cases, k = 1 (finished 2026-11-29 10:40 PST)
+
+| Metric | Value | n |
+|---|---|---|
+| Accuracy (unconditional) | **0.26** | 13 / 50 |
+| Accuracy given completed / given valid | 0.271 / 0.271 | 13 / 48 |
+| Commitment: autonomous / forced / none | 0.34 / **0.62** / 0.04 | 17 / 31 / 2 |
+| Test use (≥ 1 test) | 0.38 (mean 1.08 tests per case) | 19 / 50 |
+| Repeated questions | 0.54 of episodes, 0.23 of turns | 27 / 50 |
+| Role violations (doctor / env) | 0 / 0 | |
+| Premature commitment | 0.56 (mostly committing with no tests on cases that have tests) | 28 / 50 |
+| Mean doctor turns / questions | 17.4 / 15.4 | |
+
+Strict and lenient moderator scoring agree. One episode had the patient reveal the diagnosis. The doctor follows
+the interface but gathers by rote: most episodes run to the forced final turn and rarely use tests.
+
+### native (reference)
+
+*Running; results pending.*
+
+## Training-env deviations (SkyRL, `tasks/v2_agentclinic/skyrl_env.py`)
+
+Training on **validation cases only**, with disposable adapters. These deviations are forced by SkyRL's fixed-prefix
+multi-turn conversation. They apply to training rollouts only; evaluations keep the frozen protocol above.
+
+- **System prompt:** the doctor's system prompt stays at its turn-0 version ("You have asked 0 questions so far").
+  Upstream rewrites the count every turn.
+- **Sampling:** the doctor samples at the trainer's temperature (1.0), not 0.05. Env roles keep 0.05, 200 tokens.
+- **Chat template:** the conversation is rendered with a training-only Gemma chat template that drops the
+  role-alternation guard (`V2/skyrl/patch_gemma_template.py`). It is verified byte-identical on alternating
+  conversations.
+- **Same as the eval protocol:** routing (`Episode.handle` is shared with the eval loop, with a parity test), the
+  final-turn note, the 20-turn limit and the strict moderator reward (1 if the reply `.lower() == "yes"`, else 0).
