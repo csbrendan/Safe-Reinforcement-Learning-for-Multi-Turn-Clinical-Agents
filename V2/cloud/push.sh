@@ -8,6 +8,6 @@ set -euo pipefail
 SSH="ssh ${PORT:+-p $PORT} -o StrictHostKeyChecking=accept-new"
 $SSH "$HOST" "mkdir -p $WORK/v2_bench $WORK/.secrets && chmod 700 $WORK/.secrets"
 rsync -az --partial --no-owner --no-group -e "$SSH" --delete --exclude 'data/processed_case_data/mimic/' --exclude 'data/processed_case_data/nejm/' \
-  --exclude '.venv/' ~/v2_bench/sdbench/ "$HOST:$WORK/v2_bench/sdbench/"
+  --exclude '.venv/' --exclude '.secrets/' --exclude 'hf_token' ~/v2_bench/sdbench/ "$HOST:$WORK/v2_bench/sdbench/"
 [[ -f ~/.secrets/cloud_s3.env ]] && rsync -a -e "$SSH" --chmod=F600 ~/.secrets/cloud_s3.env "$HOST:$WORK/.secrets/"
-echo "pushed. HF_TOKEN is NOT copied: export it in the node's shell (read -s HF_TOKEN; export HF_TOKEN)."
+echo "pushed. The HF token is never pushed: on the node run  bash V2/cloud/hf_token.sh store"

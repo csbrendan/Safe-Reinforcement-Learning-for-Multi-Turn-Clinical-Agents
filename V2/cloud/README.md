@@ -66,7 +66,7 @@ any of these, check the PhysioNet DUA's cloud terms. Until then, MIMIC stays off
 5. **Bootstrap on the node**, in tmux, about 20–30 min:
 
    ```bash
-   read -s HF_TOKEN; export HF_TOKEN   # never written to disk or git
+   bash V2/cloud/hf_token.sh store     # once per volume: hidden prompt -> $WORK/.secrets/hf_token (700/600)
    WORK=/lambda/nfs/v2-ckpts bash bootstrap.sh
    ```
 

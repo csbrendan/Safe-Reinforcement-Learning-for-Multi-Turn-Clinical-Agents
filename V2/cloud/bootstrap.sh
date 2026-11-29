@@ -3,7 +3,7 @@
 # Builds SkyRL's own env at the pinned commit (the one tasks/v2_sdbench/skyrl_env.py was written against),
 # clones this repo + AgentClinic, downloads MedGemma 4B text + Qwen3-8B, checks GPUs, runs CPU tests.
 #
-# Needs in the environment (never written to git):  HF_TOKEN  (MedGemma is gated; huggingface_hub reads it)
+# Needs an HF read-only token (MedGemma is gated): HF_TOKEN in the env, or $WORK/.secrets/hf_token (see hf_token.sh)
 # Optional, for checkpoints to S3-compatible storage: source ~/.secrets/cloud_s3.env (see V2/cloud/README.md)
 set -euo pipefail
 SKYRL_COMMIT="${SKYRL_COMMIT:-6279604}"
@@ -15,7 +15,10 @@ export HF_HOME="${HF_HOME:-$WORK/hf}" UV_CACHE_DIR="${UV_CACHE_DIR:-$WORK/.uv-ca
 if [[ $EUID -eq 0 ]] && ! command -v rsync >/dev/null || ! command -v tmux >/dev/null; then
   [[ $EUID -eq 0 ]] && apt-get update -qq && apt-get install -y -qq rsync tmux git curl >/dev/null || true
 fi
-: "${HF_TOKEN:?export HF_TOKEN first (gated MedGemma weights)}"
+# HF token: an already-exported HF_TOKEN is used as is; otherwise it's read from $WORK/.secrets/hf_token
+# (stored once with `bash V2/cloud/hf_token.sh store`). Never echoed or logged.
+[[ -n "${HF_TOKEN:-}" ]] || source "$(dirname "$0")/hf_token.sh" load
+: "${HF_TOKEN:?no HF token: run bash V2/cloud/hf_token.sh store (hidden prompt) first}"
 
 echo "== GPUs, driver, shm, disk"
 nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv
