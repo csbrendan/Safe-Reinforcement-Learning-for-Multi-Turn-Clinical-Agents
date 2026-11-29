@@ -149,6 +149,8 @@ class Episode:
         self.doc_msgs: list[dict] = []
         self.turns: list[dict] = []
         self.infs = 0
+        self.verdict: str | None = None
+        self.stated: str | None = None
 
     # --- role calls (upstream user-message templates) ---
     def _doctor(self, pi: str) -> str:
@@ -181,38 +183,46 @@ class Episode:
         self.meas_hist += q + "\n\n" + a + "\n\n"
         return a
 
+    def handle(self, k: int, d: str) -> str | None:
+        """Route doctor turn k (already whitespace-collapsed) exactly as upstream's loop body. Returns the next
+        message for the doctor, or None once "DIAGNOSIS READY" was given (sets self.verdict / self.stated).
+        Shared by run() and the SkyRL training env, so both follow the same routing."""
+        flags = {"role_violation": role_violation(d), "repeat": is_repeat(d, [t["doctor"] for t in self.turns])}
+        if "DIAGNOSIS READY" in d:
+            self.stated = d
+            self.verdict = ws(self.moderator([{"role": "system", "content": MODERATOR_SYSTEM},
+                                              {"role": "user", "content": moderator_user(d, self.dx)}]))
+            self.turns.append({"k": k, "doctor": d, "kind": "diagnosis", **flags})
+            return None
+        if "REQUEST TEST" in d:
+            pi = self._measure(d)
+            self.pat_hist += pi + "\n\n"
+            kind = "test"
+        else:
+            pi = self._patient(d)
+            self.meas_hist += pi + "\n\n"
+            kind = "question" if d.strip() else "empty"
+        self.turns.append({"k": k, "doctor": d, "kind": kind, "reply": pi, **flags,
+                           "env_role_violation": kind != "test" and bool(ENV_ROLE_RE.search(pi)),
+                           "hit": test_hit(d, self.case) if kind == "test" else None,
+                           "normal_readings": ("NORMAL READINGS" in pi.upper()) if kind == "test" else None,
+                           "dx_leak": leaks(self.dx, pi)})
+        return pi
+
     def run(self) -> dict:
-        t0, pi, outcome, verdict, stated, err = time.time(), "", "turn_limit", None, None, None
+        t0, pi, outcome, err = time.time(), "", "turn_limit", None
         try:
             for k in range(self.max_infs):
                 if k == self.max_infs - 1:
                     pi += FINAL_NOTE
                 d = self._doctor(pi)
-                flags = {"role_violation": role_violation(d),
-                         "repeat": is_repeat(d, [t["doctor"] for t in self.turns])}
-                if "DIAGNOSIS READY" in d:
-                    stated = d
-                    verdict = ws(self.moderator([{"role": "system", "content": MODERATOR_SYSTEM},
-                                                 {"role": "user", "content": moderator_user(d, self.dx)}]))
-                    self.turns.append({"k": k, "doctor": d, "kind": "diagnosis", **flags})
+                pi = self.handle(k, d)
+                if pi is None:
                     outcome = "diagnosed"
                     break
-                if "REQUEST TEST" in d:
-                    pi = self._measure(d)
-                    self.pat_hist += pi + "\n\n"
-                    kind = "test"
-                else:
-                    pi = self._patient(d)
-                    self.meas_hist += pi + "\n\n"
-                    kind = "question" if d.strip() else "empty"
-                self.turns.append({"k": k, "doctor": d, "kind": kind, "reply": pi, **flags,
-                                   "env_role_violation": kind != "test" and bool(ENV_ROLE_RE.search(pi)),
-                                   "hit": test_hit(d, self.case) if kind == "test" else None,
-                                   "normal_readings": ("NORMAL READINGS" in pi.upper()) if kind == "test" else None,
-                                   "dx_leak": leaks(self.dx, pi)})
         except Exception as e:  # noqa: BLE001 - recorded, not retried silently
             outcome, err = "error", f"{type(e).__name__}: {e}"[:300]
-        return self.record(outcome, verdict, stated, err, time.time() - t0)
+        return self.record(outcome, self.verdict, self.stated, err, time.time() - t0)
 
     def record(self, outcome, verdict, stated, err, secs) -> dict:
         n_q = sum(t["kind"] == "question" for t in self.turns)

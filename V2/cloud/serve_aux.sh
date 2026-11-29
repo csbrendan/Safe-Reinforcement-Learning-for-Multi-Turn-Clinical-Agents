@@ -2,7 +2,7 @@
 # Aux servers on the LAST GPU of the node (training uses the others): Qwen3-8B (gatekeeper/judge/pricer, = Spark's
 # local-aux) and a frozen MedGemma 4B reader for arm C's gather credit. Run under tmux:  tmux new -d -s aux V2/cloud/serve_aux.sh
 set -euo pipefail
-WORK="${WORK:-$HOME}"; PY="$WORK/SkyRL/.venv/bin/python"; M="$WORK/models"; LOG="$WORK/logs"; mkdir -p "$LOG"
+WORK="${WORK:-$HOME}"; SKY="${SKY:-$WORK/SkyRL}"; PY="$SKY/.venv/bin/python"; M="${M:-$WORK/models}"; LOG="$WORK/logs"; mkdir -p "$LOG"
 AUX_GPU="${AUX_GPU:-$(( $(nvidia-smi -L | wc -l) - 1 ))}"
 CUDA_VISIBLE_DEVICES=$AUX_GPU "$PY" -m vllm.entrypoints.openai.api_server --model "$M/qwen3-8b" --served-model-name local-aux \
   --host 127.0.0.1 --port 8101 --dtype bfloat16 --seed 1 --max-model-len 32768 --gpu-memory-utilization 0.55 \
