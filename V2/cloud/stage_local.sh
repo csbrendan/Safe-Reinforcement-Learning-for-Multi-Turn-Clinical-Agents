@@ -20,6 +20,10 @@ echo "venv staged in $(( $(date +%s) - t0 ))s"
 models=("$@"); [[ ${#models[@]} -gt 0 ]] || models=($(ls "$WORK/models"))
 for m in "${models[@]}"; do
   t1=$(date +%s); rsync -a "$WORK/models/$m/" "$LOCAL/models/$m/"; echo "model $m staged in $(( $(date +%s) - t1 ))s"
+  # Gemma: training-only chat template without the role-alternation guard (V2/skyrl/patch_gemma_template.py)
+  if [[ "$m" == medgemma* ]]; then
+    (cd "$WORK/rl-gains-in-clinical-tasks" && "$LOCAL/SkyRL/.venv/bin/python" V2/skyrl/patch_gemma_template.py "$LOCAL/models/$m")
+  fi
 done
 df -h "$LOCAL" | tail -1
 echo "Use: SKY=$LOCAL/SkyRL M=$LOCAL/models with run_skyrl.sh / serve_aux.sh"
