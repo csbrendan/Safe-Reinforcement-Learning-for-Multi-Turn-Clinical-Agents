@@ -5,6 +5,11 @@ clone of the AgentClinic repository. This expands workstream **W5, Option A** of
 
 *Update 2026-11-09: AgentClinic is now the preferred out-of-distribution target for checkpoints from the plan's Experiment A (see Experiment C). The P1–P2 pilot still validates the harness, on validation cases only. The §6 split must be redone before use, because it predates the finding that 27 extended MedQA cases leak the diagnosis and cases used in smoke tests must stay out of the test subset.*
 
+*Update 2026-11-29: the harness exists (`tasks/v2_agentclinic/`), the split is frozen (§6, now [VERIFIED]), and
+two text-protocol baselines for base MedGemma 4B are defined: **chat** (primary internal comparison for arms A/B/C)
+and **native** (upstream-protocol reference). Run definitions, metric definitions and results:
+[`agentclinic_runs/README.md`](agentclinic_runs/README.md). The JSON format of §5 is not built yet.*
+
 **How to read this document.** Every statement is tagged as one of:
 - **[VERIFIED]**: checked against the AgentClinic code, the paper, or our own repository.
 - **[PROPOSED]**: an experiment or design we intend to run.
@@ -215,6 +220,14 @@ episode log (JSONL, one record per turn) → metric scripts (§7)
 
 Reporting both shows how much of any difference depends on format.
 
+**Chat protocol (added 2026-11-29, a reported deviation) [VERIFIED].** Same upstream prompts, case fields, loop,
+decoding and moderator as native; the only change is that the doctor's dialogue goes in real multi-turn chat messages
+instead of upstream's single user message that pastes the history. Reason: on validation case 0, base MedGemma 4B in
+native format began writing the patient's lines at turn 3, looped, and never emitted `DIAGNOSIS READY` (the Nov 7
+smoke test saw the same role-breaking with Qwen3-8B as doctor). Chat removes that interface confound, so it is the
+**primary internal comparison** for arms A/B/C; native stays the **upstream-protocol reference**. Their results are
+reported separately and never pooled. Prompts are not changed in response to clinical failures in either format.
+
 **Fairness:** base receives the same JSON instructions and examples, so the RL models have no format advantage.
 Format compliance (valid action rate) is reported per arm.
 
@@ -233,20 +246,28 @@ disagreement.
 
 ---
 
-## 6. Data access and split strategy [PROPOSED]
+## 6. Data access and split strategy [VERIFIED, frozen 2026-11-29]
 
-- **Usable now:** MedQA-extended (215, text-only) and NEJM-extended (120). For NEJM, text only, because images
-  are external links and broken in the code.
+- **Data:** MedQA-extended only (215 cases, text, MIT), pinned by SHA-256 at AgentClinic commit `b6fbe22`.
+  **NEJM is not used:** the case text is NEJM copyright, and the project rule is no NEJM-licensed data. This replaces
+  the earlier proposal of 30 validation + 90 test NEJM cases.
 - **Later, only if justified:** MIMIC-IV cases need PhysioNet credentialing, an author request, and local-only
   inference.
-- **Split (fixed once, seeded, stratified by specialty if derivable):**
+- **Frozen split** (`V2/agentclinic_split.json`, built by `python -m tasks.v2_agentclinic.cases freeze`, verified
+  by `... cases check`):
 
   | Split | Cases | Use |
   |---|---|---|
-  | Validation | 65 MedQA + 30 NEJM | prompt tuning, checkpoint selection |
-  | **Test (untouched)** | 150 MedQA + 90 NEJM | evaluated once per final model |
+  | Excluded | 27 | the correct diagnosis appears verbatim in `Test_Results` (the Nov 7 leak audit); used nowhere |
+  | Validation | 50 | baselines, prompt and harness checks, checkpoint selection |
+  | **Test (sealed)** | 138 | evaluated once per final model, only after all arms are frozen |
 
-  Record case IDs in the repo before any evaluation runs.
+  Rules: leaky cases excluded; cases sharing a normalised diagnosis go to the same split; smoke-test cases 0, 3, 4
+  forced into validation; the rest is a seeded shuffle (seed 20261129) of diagnosis groups until validation holds
+  >= 50. Per-case hashes are stored, so any change to a case is detected. The runner refuses the test split unless
+  `--allow-test` and `V2_AGENTCLINIC_UNSEAL=1` are both given. This differs from the earlier 65/150 MedQA proposal
+  because leaky cases are now excluded and diagnosis groups can't straddle splits. No stratification by specialty
+  (not derivable from the case files).
 - **Contamination:** absolute accuracy may be inflated for all arms because of the shared base model. Treat
   arm-versus-base *differences* as the quantity of interest.
 - **[OPEN]** Check the MedGemma technical report for MedQA training use and state it.
