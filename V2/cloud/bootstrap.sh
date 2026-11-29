@@ -72,7 +72,7 @@ g["eos_token_id"] = [1, 106]; json.dump(g, open(p, "w"), indent=2); print("eos",
 PYEOF
 
 echo "== CPU tests in the SkyRL env (report only)"
-(cd "$REPO" && PYTHONPATH="$REPO" AGENTCLINIC_DIR="$WORK/v2_bench/AgentClinic" "$PY" -m pytest -q -p no:cacheprovider \
+(cd "$REPO" && PYTHONPATH="$REPO" V2_SDBENCH_DIR="$WORK/v2_bench/sdbench" AGENTCLINIC_DIR="$WORK/v2_bench/AgentClinic" "$PY" -m pytest -q -p no:cacheprovider \
    tests/test_v2_sdbench*.py tests/test_v2_agentclinic.py | tail -5) || echo "WARNING: CPU test failures above"
 
 echo "== GPU import check"

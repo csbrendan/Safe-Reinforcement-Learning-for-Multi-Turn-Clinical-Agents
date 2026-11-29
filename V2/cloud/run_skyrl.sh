@@ -14,7 +14,7 @@ NG=$(nvidia-smi -L | wc -l); NT="${NT:-$(( NG - 1 ))}"
 (( NT >= 1 && NT < NG )) || { echo "NT must be 1..$(( NG - 1 )) (last GPU is aux)" >&2; exit 1; }
 (( NT % TP == 0 )) || { echo "NT=$NT not divisible by TP=$TP" >&2; exit 1; }
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $(( NT - 1 )))
-cd "$REPO"; export PYTHONPATH="$REPO" HF_HOME="$WORK/hf"
+cd "$REPO"; export PYTHONPATH="$REPO" HF_HOME="$WORK/hf" V2_SDBENCH_DIR="$WORK/v2_bench/sdbench" AGENTCLINIC_DIR="$WORK/v2_bench/AgentClinic"
 curl -sf localhost:8101/v1/models >/dev/null && curl -sf localhost:8100/v1/models >/dev/null || { echo "aux servers down" >&2; exit 1; }
 mkdir -p "$WORK/logs" "$WORK/data"
 CFG="$WORK/cloud_${RUN}.json"
