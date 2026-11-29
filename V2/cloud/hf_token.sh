@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Hugging Face token on a rented node: stored once via a hidden prompt, loaded into HF_TOKEN only when needed.
-#   bash V2/cloud/hf_token.sh store      # hidden prompt -> $WORK/.secrets/hf_token (dir 700, file 600)
+#   bash V2/cloud/hf_token.sh store      # hidden prompt -> $HF_TOKEN_FILE (default /root/.secrets/hf_token, 700/600)
 #   source V2/cloud/hf_token.sh load     # exports HF_TOKEN in the current shell from that file (prints nothing)
 # Use a READ-ONLY token. Never print, log or commit it. .secrets/ is gitignored and excluded from push.sh.
 # The token is never on a command line (printf/read are bash builtins), so it isn't in shell history or `ps`.
-_hf_file="${WORK:-/workspace}/.secrets/hf_token"
+# Default is the pod's LOCAL disk: RunPod's /workspace network volume ignores chmod (files show 666, dirs 777), so a
+# token there is not permission-protected. Local disk is wiped on pod stop: re-store after a restart.
+_hf_file="${HF_TOKEN_FILE:-/root/.secrets/hf_token}"
 case "${1:-}" in
   store)
     set +x
