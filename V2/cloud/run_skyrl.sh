@@ -16,6 +16,9 @@ GPU_UTIL="${GPU_UTIL:-0.6}"; KL_COEF="${KL_COEF:-0}"
 NG=$(nvidia-smi -L | wc -l); NT="${NT:-$(( NG - 1 ))}"
 (( NT >= 1 && NT < NG )) || { echo "NT must be 1..$(( NG - 1 )) (last GPU is aux)" >&2; exit 1; }
 (( NT % TP == 0 )) || { echo "NT=$NT not divisible by TP=$TP" >&2; exit 1; }
+# SkyRL drops whole prompts until BATCH*NSAMP divides the data-parallel size (trainer._remove_tail_data); with
+# BATCH=2 NSAMP=4 on 3 GPUs that leaves ZERO prompts and an empty-batch crash. Refuse uneven configs up front.
+(( (BATCH * NSAMP) % NT == 0 )) || { echo "BATCH*NSAMP=$(( BATCH * NSAMP )) not divisible by NT=$NT (SkyRL would drop prompts)" >&2; exit 1; }
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $(( NT - 1 )))
 cd "$REPO"; export PYTHONPATH="$REPO" HF_HOME="$WORK/hf" V2_SDBENCH_DIR="$WORK/v2_bench/sdbench" \
   AGENTCLINIC_DIR="$WORK/v2_bench/AgentClinic"
