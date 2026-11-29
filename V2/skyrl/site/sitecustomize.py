@@ -1,5 +1,5 @@
 """Loaded automatically by every Python process whose PYTHONPATH includes V2/skyrl/site (run_skyrl.sh adds it only
-when ADAPTER_ONLY_CKPT=1). Installs the adapter-only checkpoint patch (V2/skyrl/adapter_ckpt.py) in Ray workers, then
+when ADAPTER_ONLY_CKPT=1 or MISMATCH_METRICS=1). Installs the opt-in V2 patches (adapter_ckpt.py, mismatch_metrics.py) in Ray workers, then
 chains to any other sitecustomize further down sys.path so we never shadow one."""
 import importlib.machinery
 import importlib.util
@@ -13,6 +13,12 @@ if os.environ.get("V2_ADAPTER_ONLY_CKPT") == "1":
         install_import_hook()
     except Exception as e:  # never break interpreter start-up
         print(f"[v2-adapter-ckpt] hook NOT installed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+if os.environ.get("V2_MISMATCH_METRICS") == "1":
+    try:
+        from V2.skyrl.mismatch_metrics import install_import_hooks
+        install_import_hooks()
+    except Exception as e:
+        print(f"[v2-mismatch-metrics] hook NOT installed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
 _rest = [p for p in sys.path if os.path.abspath(p or ".") != _here]
 _spec = importlib.machinery.PathFinder.find_spec("sitecustomize", _rest)

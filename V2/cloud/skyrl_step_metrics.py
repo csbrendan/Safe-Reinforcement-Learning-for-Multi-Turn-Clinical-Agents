@@ -9,7 +9,9 @@ KEYS = ["timing/step", "timing/generate", "timing/fwd_logprobs_values_reward", "
         "policy/policy_kl", "policy/grad_norm", "policy/policy_loss", "policy/policy_entropy",
         "policy/minibatch_rollout_logprobs_abs_diff_mean", "policy/minibatch_rollout_logprobs_abs_diff_max",
         "policy/loss_metrics/clip_ratio", "trainer/tokens_per_second_per_gpu", "generate/avg_num_tokens",
-        "generate/max_num_tokens"]
+        "generate/max_num_tokens"] + [f"policy/loss_metrics/mm/{k}" for k in (
+        "abs_logp_diff_mean", "k3_kl", "ratio_p01", "ratio_p99", "tis_clip_frac", "ess_token", "ess_seq",
+        "tis_loss_rel_change", "tis_weight_abs_dev")]
 PAT = re.compile(r"'(%s)': '?([-0-9.eE+]+)'?" % "|".join(re.escape(k) for k in KEYS))
 
 

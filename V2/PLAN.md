@@ -68,8 +68,21 @@ submitted 2026-11-07) is a separate track and is NOT blocked by anything here.*
    `ADAPTER_ONLY_CKPT=1` and compare metrics after resume against a full-checkpoint resume. Implementation done.
 2. **Stack documentation:** done ([`cloud/runpod_stack.md`](cloud/runpod_stack.md)). Re-capture it if the stack
    changes.
-3. **4B log-prob gap:** a 10-minute pod test with `VLLM_FLASH_ATTN_VERSION=2` / `TRITON_ATTN`. Until resolved, treat
-   4B RL results as suspect.
+3. **Rollout/trainer numerics** (implemented 2026-11-29, CPU-tested; GPU validation pending). See
+   [`cloud/numerics_acceptance.md`](cloud/numerics_acceptance.md).
+   - **Metrics:** `mm/*` mismatch metrics, on by default: mean |Δ log p|, k3 mismatch KL, ratio quantiles, TIS clip
+     fraction, token and sequence ESS, TIS distortion.
+   - **Token TIS:** ready (`TIS=token TIS_CAP=2.0`). The ratio direction (π_old / π_rollout) was verified against
+     SkyRL's source.
+   - **Attention:** the vLLM backend and FA version are selectable via engine args. vLLM 0.33 has no env var for
+     either, and defaults to FA3 on Hopper.
+   - **Policy loss:** now set explicitly (SkyRL default `dppo`; today's runs used it).
+   - **Next GPU session:** [`cloud/next_session_numerics.sh`](cloud/next_session_numerics.sh), ~1.7 h, ~$30.
+     - A: 4B with FA3 vs FA2 vs Triton, *before* relying on TIS;
+     - B: 27B TIS-on vs TIS-off distortion check;
+     - C: adapter-only checkpoint SIGKILL recovery.
+   - Settings stay identical across comparable arms. Until A is resolved, treat 4B RL results as suspect.
+   - **IsoExec:** monitor only, no migration (criteria in `numerics_acceptance.md` §5).
 4. **Memory and overlap:** keep KL as a pre-registered method choice. Implement the reference forward with the LoRA
    adapter disabled (no separate reference model), and give the env model more batch room. Async off-policy training
    only on an 8-GPU node, with pre-registered off-policy correction. See
