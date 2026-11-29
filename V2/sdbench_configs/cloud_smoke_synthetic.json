@@ -1,0 +1,36 @@
+{
+ "_note": "CLOUD PLUMBING SMOKE on SD-Bench's 5 public synthetic cases (rented GPU node). Not an experiment: Qwen3-8B is gatekeeper, judge and pricer, unvalidated. Aux servers from V2/cloud/serve_aux.sh on localhost.",
+ "dataset": "synthetic",
+ "split": "train",
+ "arm": "C",
+ "lam_gather": 0.1,
+ "max_turns": 12,
+ "turn_max_tokens": 400,
+ "max_context_tokens": 14000,
+ "gatekeeper": {
+  "url": "http://127.0.0.1:8101/v1",
+  "model": "local-aux"
+ },
+ "judge": {
+  "url": "http://127.0.0.1:8101/v1",
+  "model": "local-aux",
+  "prompt": "v4_reasoning_with_tests"
+ },
+ "costing": {
+  "url": "http://127.0.0.1:8101/v1",
+  "model": "local-aux"
+ },
+ "reader": {
+  "url": "http://127.0.0.1:8100/v1",
+  "model": "base",
+  "tokenizer": "MODELS/medgemma4b_text"
+ },
+ "question_guard": true,
+ "cost_mode": "corrected",
+ "gather": "record_grounded",
+ "log_phi": false,
+ "cache_dir": "results/v2_sdbench/cloud_smoke_cache",
+ "skyrl": {
+  "tokenizer": "MODELS/medgemma4b_text"
+ }
+}
