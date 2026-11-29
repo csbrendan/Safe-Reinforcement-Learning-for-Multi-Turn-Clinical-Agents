@@ -43,6 +43,19 @@ ran 2 fresh steps with a checkpoint after each. Phase 2 resumed with `resume_mod
   **0.16 nats** (max 6.8). FlashAttention 2.8.3 is installed and in use. Diagnose before any real experiment, since
   it biases the importance ratios. Leads: bf16 numerics, Gemma 3 sliding window (episodes are 1.1–1.8K tokens,
   window 1,024), sampling at temperature 1.
+  - **Probe at 12:58 PST:** vLLM scored four real 1.7–2.2K-token 4B rollout transcripts token by token; Hugging Face
+    then rescored the same token IDs (`lp_probe.py`). Mean absolute gap: **0.040 / 0.038 / 0.042** for FA2 / SDPA /
+    eager below position 1,024, and **0.029 / 0.029 / 0.030** above it.
+    - Sliding window and attention implementation are **ruled out**. Pure prefill numerics sit at the normal bf16
+      floor (~0.03–0.04).
+    - The training gap (0.16) is 4–5× that floor. SkyRL's EOS appending is ruled out: it only applies to stop strings,
+      and we use stop token IDs, which vLLM keeps in the output.
+    - **Next suspects:** vLLM's decode path versus the trainer's single forward pass (batched decode kernels, CUDA
+      graphs, LoRA kernels), and outlier tokens (max 6.8). Next test: per-token diffs, e.g. the first token of each
+      turn. Mitigation if it persists: truncated importance sampling.
+  - **Formatting note, not a mismatch:** SkyRL stitches turns as `<end_of_turn><start_of_turn>user` without the
+    template's newline. Both sides see the same IDs, so it doesn't cause a mismatch, but it is a small deviation
+    from Gemma's template.
 - **Checkpoints save the full model.** A 4B checkpoint is about 9.5 GB: 3 × 3.0 GB FSDP model shards, 0.45 GB of
   optimizer state and a 1 MB LoRA adapter. Projected 27B: ~55–60 GB per checkpoint, so 2 kept checkpoints use
   ~120 GB of the 500 GB volume, and saving takes minutes. Look for a LoRA-only save option before the real runs.
@@ -51,7 +64,45 @@ ran 2 fresh steps with a checkpoint after each. Phase 2 resumed with `resume_mod
 
 **Cost so far:** about $25 (10:16–11:36 PST).
 
-## Milestone 2: 27B — BLOCKED (11:36 PST)
+## Milestone 2: 27B inference smoke — PASSED (12:57 PST)
+
+- **Weights:** downloaded straight to local disk in 27 s (51 GB). eos is `[1, 106]`.
+- **Server:** vLLM TP=2 on GPUs 0–1 came up in 151 s once `ninja` was on PATH. The first launch failed because
+  FlashInfer JIT-compiles an all-reduce kernel for TP>1.
+- **Episodes:** 22 prompting-only episodes, frozen chat protocol, Qwen3-8B env, 15–28 s each, 0 errors. The full
+  50-case baseline was paused here; it resumes from these 22.
+- **Preliminary results** (first 22 validation cases by id, not a random sample):
+  - 15 / 22 correct;
+  - 18 / 22 autonomous commits;
+  - tests used in 22 / 22 (mean 4.4);
+  - mean 10.6 questions;
+  - 0 role violations.
+
+## Milestone 3: 27B multi-turn GRPO training smoke — PASSED (13:19 PST)
+
+**Run:** `RUN=ac_smoke_27b MODEL=medgemma-27b-text-it NT=3 TP=1 BATCH=3 NSAMP=4 STEPS=2 GPU_UTIL=0.90
+MAX_MODEL_LEN=8192 MAX_INPUT=7800 CKPT_INT=1`, LoRA r32/α64, no KL.
+- Training GPUs 0–2 each hold one vLLM engine (full 51 GB weights, sleeping during training) and an FSDP shard.
+- Qwen3-8B env runs on GPU 3.
+
+| Check | Result |
+|---|---|
+| Rollout generation | 24 multi-turn episodes; 28–31 s per step of 12 episodes |
+| Reward | Mean 0.50 at step 1. Within-group variance in 4 of 6 cases; cases 13 and 110 were 4/4 correct (zero advantage) |
+| Gradient update | grad norm 0.26; `train_critic_and_policy` 8.5–30.9 s |
+| Weight sync | 6.3–8.7 s (transfer 4.6–5.5 s) |
+| Checkpoint | **56 GB** per step (full model shards); 54–67 s to save to `/workspace` |
+| Peak memory | **75.1–75.5 GiB** of 80 per training GPU; 43 GiB on GPU 3 |
+| **Rollout/trainer log-prob gap** | **0.030–0.032 mean (max 0.9–1.3): the bf16 floor**. The 0.16 gap is specific to 4B |
+| Wall time | 853 s for 2 steps, including about 7 min of start-up |
+
+**Failed first launch:** at `GPU_UTIL=0.80` with a 16K context, vLLM had 6.3 GiB of KV cache against 8.76 GiB needed
+for one sequence. Fixed by capping context at 8K (our episodes are at most about 6.5K tokens) and raising
+`GPU_UTIL` to 0.90.
+
+## (superseded) Milestone 2 blocker: HF token (11:36 PST)
+
+Resolved 12:38 PST: the token was on Spark 2; it was sent over SSH stdin and is kept at `/root/.secrets` (600).
 
 The pod has no Hugging Face token for the gated `google/medgemma-27b-text-it`. Brendan stores one with
 `WORK=/workspace bash V2/cloud/hf_token.sh store` (hidden prompt). Pushing Spark 2's local copy (54 GB) isn't viable
