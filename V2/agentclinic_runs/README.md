@@ -75,9 +75,28 @@ Accuracy here is not clinical safety, and a protocol-adherence gain is not a rea
 Strict and lenient moderator scoring agree. One episode had the patient reveal the diagnosis. The doctor follows
 the interface but gathers by rote: most episodes run to the forced final turn and rarely use tests.
 
-### native (reference)
+### native (reference), base MedGemma 4B, 50 validation cases, k = 1 (finished 2026-11-29 13:48 PST)
 
-*Running; results pending.*
+| Metric | Value | n |
+|---|---|---|
+| Accuracy (unconditional) | **0.08** (lenient 0.10) | 4 / 50 |
+| Accuracy given completed | 0.286 | 4 / 14 |
+| Accuracy given valid (completed, no role violation) | 0.25 | 1 / 4 |
+| Commitment: autonomous / forced / none | 0.20 / 0.08 / **0.72** | |
+| Doctor role violations | 0.58 of episodes, 0.32 of turns | 29 / 50 |
+| Env role violations (patient writes `Doctor:` lines) | 0.54 of episodes | |
+| Repeated questions | 0.92 of episodes, 0.57 of turns | |
+| Test use (≥ 1 test) | 0.34 (mean 1.32 tests per case) | |
+
+**Native vs chat:** accuracy is about the same once an episode completes (0.29 vs 0.27). Native's low unconditional
+score comes mostly from interface failures: the doctor writes the patient's lines, loops, and never emits the
+diagnosis tag. That's why chat is the primary comparison for arms A/B/C, and native is reported only as the
+upstream reference.
+
+### 27B prompting-only (chat), RunPod: partial, 22 / 50
+
+First 22 validation cases by id, not a random sample: 15 / 22 correct, 18 / 22 autonomous commits, tests used in
+22 / 22 (mean 4.4), 0 role violations. The remaining 28 cases are pending.
 
 ## Training-env deviations (SkyRL, `tasks/v2_agentclinic/skyrl_env.py`)
 
