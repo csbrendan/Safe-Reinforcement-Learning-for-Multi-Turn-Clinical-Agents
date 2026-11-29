@@ -13,7 +13,7 @@ export PATH="$SKY/.venv/bin:$PATH"   # ninja etc. for vLLM/FlashInfer JIT kernel
 M="${M:-$WORK/models}"; ENV="${ENV:-agentclinic}"
 MODEL="${MODEL:-$M/medgemma4b_text}"; RUN="${RUN:-smoke_4b}"; STEPS="${STEPS:-2}"; RESUME="${RESUME:-none}"
 CKPT="${CKPT:-$WORK/ckpts/$RUN}"; TP="${TP:-1}"; BATCH="${BATCH:-4}"; NSAMP="${NSAMP:-8}"; CKPT_INT="${CKPT_INT:-1}"
-GPU_UTIL="${GPU_UTIL:-0.6}"; KL_COEF="${KL_COEF:-0}"
+GPU_UTIL="${GPU_UTIL:-0.6}"; KL_COEF="${KL_COEF:-0}"; MAX_INPUT="${MAX_INPUT:-16000}"; MAX_MODEL_LEN="${MAX_MODEL_LEN:-}"
 NG=$(nvidia-smi -L | wc -l); NT="${NT:-$(( NG - 1 ))}"
 (( NT >= 1 && NT < NG )) || { echo "NT must be 1..$(( NG - 1 )) (last GPU is aux)" >&2; exit 1; }
 (( NT % TP == 0 )) || { echo "NT=$NT not divisible by TP=$TP" >&2; exit 1; }
@@ -44,6 +44,9 @@ else
   [[ -s "$DATA" ]] || "$PY" -m tasks.v2_sdbench.skyrl_env build-data --env-config "$CFG" --out "$DATA"
   ENTRY=V2.skyrl.main_sdbench; MAX_TURNS=25; MAX_GEN="${MAX_GEN:-400}"
 fi
+# vLLM context cap (KV-cache budget): 27B at GPU_UTIL 0.8 had only 6.3 GiB KV, below one 16K sequence (8.76 GiB).
+ENGINE_LEN=""; [[ -n "$MAX_MODEL_LEN" ]] && ENGINE_LEN="generator.inference_engine.engine_init_kwargs.max_model_len=$MAX_MODEL_LEN"
+(( ${MAX_MODEL_LEN:-999999} > MAX_INPUT )) || { echo "MAX_MODEL_LEN must exceed MAX_INPUT" >&2; exit 1; }
 if [[ "$KL_COEF" == 0 ]]; then KL="trainer.algorithm.use_kl_loss=false"
 else KL="trainer.algorithm.use_kl_loss=true trainer.algorithm.kl_loss_coef=$KL_COEF"; fi
 
@@ -55,7 +58,7 @@ t0=$(date +%s)
 set +e
 "$PY" -m "$ENTRY" \
   data.train_data="['$DATA']" data.val_data="['$DATA']" environment.env_class="$ENV" \
-  trainer.algorithm.advantage_estimator=grpo $KL \
+  trainer.algorithm.advantage_estimator=grpo $KL $ENGINE_LEN \
   trainer.policy.model.path="$MODEL" \
   trainer.policy.model.lora.rank=32 trainer.policy.model.lora.alpha=64 trainer.policy.optimizer_config.lr=1.0e-5 \
   trainer.strategy=fsdp trainer.placement.colocate_all=true \
@@ -63,7 +66,7 @@ set +e
   generator.inference_engine.backend=vllm generator.inference_engine.num_engines=$(( NT / TP )) \
   generator.inference_engine.tensor_parallel_size=$TP generator.inference_engine.run_engines_locally=true \
   generator.inference_engine.gpu_memory_utilization=$GPU_UTIL generator.batched=false \
-  generator.use_conversation_multi_turn=true generator.max_turns=$MAX_TURNS generator.max_input_length=16000 \
+  generator.use_conversation_multi_turn=true generator.max_turns=$MAX_TURNS generator.max_input_length=$MAX_INPUT \
   generator.n_samples_per_prompt=$NSAMP generator.sampling_params.temperature=1.0 \
   generator.sampling_params.max_generate_length=$MAX_GEN \
   generator.sampling_params.additional_kwargs="{stop_token_ids: [1, 106]}" \
