@@ -37,14 +37,19 @@ PY="$SKY/.venv/bin/python"
 "$PY" -c "import s3fs" 2>/dev/null || uv pip install --python "$PY" -q s3fs
 uv pip install --python "$PY" -q pytest
 
-echo "== repo + AgentClinic (public, MIT) + SD-Bench (pushed from Spark 2 by V2/cloud/push.sh)"
+echo "== repo + AgentClinic (public, MIT) + SD-Bench (public)"
 [[ -d "$REPO/.git" ]] || git clone -q "$REPO_URL" "$REPO"
 git -C "$REPO" pull -q --ff-only
 mkdir -p "$WORK/v2_bench"
 [[ -d "$WORK/v2_bench/AgentClinic" ]] || git clone -q https://github.com/SamuelSchmidgall/AgentClinic.git "$WORK/v2_bench/AgentClinic"
 git -C "$WORK/v2_bench/AgentClinic" checkout -q b6fbe22
-if [[ -d "$WORK/v2_bench/sdbench/data/processed_case_data/mimic" || -d "$WORK/v2_bench/sdbench/data/processed_case_data/nejm" ]]; then
-  echo "REFUSING: mimic/ or nejm/ case data present on this node; remove it (no PhysioNet/NEJM data on cloud boxes)" >&2; exit 1
+# SD-Bench: the public repo (microsoft/sdbench @ 304ce96) ships the synthetic cases; mimic/ and nejm/ hold READMEs only.
+SDB="$WORK/v2_bench/sdbench"
+[[ -d "$SDB/.git" ]] || git clone -q https://github.com/microsoft/sdbench.git "$SDB"
+git -C "$SDB" checkout -q 304ce96
+restricted=$(find "$SDB/data/processed_case_data/mimic" "$SDB/data/processed_case_data/nejm" -type f ! -name README.md 2>/dev/null | head -3)
+if [[ -n "$restricted" ]]; then
+  echo "REFUSING: MIMIC/NEJM case files on this node (no PhysioNet/NEJM data on cloud boxes): $restricted" >&2; exit 1
 fi
 
 echo "== weights"
