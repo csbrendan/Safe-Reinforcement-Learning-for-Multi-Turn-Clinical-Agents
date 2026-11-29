@@ -11,9 +11,16 @@ if phase == "vllm":
         for frac in (0.3, 0.6, 0.9):
             cut = int(len(s) * frac)
             prompts.append(s[:cut])
-    llm = LLM(model=model, dtype="bfloat16", gpu_memory_utilization=0.35, max_model_len=4096, seed=1, enforce_eager=False)
+    import os
+    lora = os.environ.get("LORA_DIR")
+    kw = {"enable_lora": True, "max_lora_rank": 32} if lora else {}
+    llm = LLM(model=model, dtype="bfloat16", gpu_memory_utilization=0.35, max_model_len=4096, seed=1, enforce_eager=False, **kw)
     sp = SamplingParams(n=4, temperature=1.0, max_tokens=200, logprobs=0, stop_token_ids=[1, 106], seed=1)
-    res = llm.generate([{"prompt_token_ids": p} for p in prompts], sp)
+    if lora:
+        from vllm.lora.request import LoRARequest
+        res = llm.generate([{"prompt_token_ids": p} for p in prompts], sp, lora_request=LoRARequest("zero", 1, lora))
+    else:
+        res = llm.generate([{"prompt_token_ids": p} for p in prompts], sp)
     data = []
     for p, r in zip(prompts, res):
         for o in r.outputs:

@@ -15,27 +15,80 @@ submitted 2026-11-07) is a separate track and is NOT blocked by anything here.*
 >   are reported after grounded CPT re-pricing. See [`sdbench_azure_switch.md` §6](sdbench_azure_switch.md).
 > - Sections below that assume two Sparks are superseded where they conflict.
 
-> **Proposed 2026-11-29: MedGemma 27B as the primary V2 model, 4B as the smaller-model comparison. NOT FINAL;
-> pending Brendan's review of the results below.**
-> - **Feasibility.** 27B LoRA multi-turn GRPO runs end to end on one RunPod 4× H100 node with SkyRL (AgentClinic
->   validation cases, self-hosted env): rollouts, reward, FSDP updates, LoRA weight sync, and checkpoint recovery
->   after a SIGKILL. About 85 s per step at 48 episodes and about $46 per 100 steps. See
->   [`cloud/feasibility_2026-11-29.md`](cloud/feasibility_2026-11-29.md).
-> - **Headroom.** On the same 50 AgentClinic validation cases (chat protocol, prompting only), 27B scores 0.64 and
->   4B 0.26. Paired difference +0.38 (95% CI +0.22 to +0.54; McNemar p = 6.6e-5). 27B also gathers far better: tests
->   in 100% of cases vs 38%, 82% autonomous commits vs 34%, no repeated questions. See
->   [`agentclinic_runs/baseline_comparison.md`](agentclinic_runs/baseline_comparison.md).
->   - A stronger base leaves less RL headroom on this benchmark. V1's lesson is that a strong init can saturate the
->     behaviour (refill triage), so judge 27B's arms against its own base, on the high-risk subset and the procedure.
->   - **4B stays** as the smaller-model comparison: it shows V1's failure modes (rote gathering, forced commitment)
->     clearly.
-> - **Open before deciding:**
->   1. adapter-only checkpointing (56 GB → ~1 GB per checkpoint);
->   2. memory headroom (77 / 80 GiB with KL);
->   3. a US region for any credentialed data;
->   4. the 4B-only rollout/trainer log-prob gap (0.16 vs 27B's 0.03);
->   5. which simulator the primary in-distribution experiment uses, given SD-Bench data access.
-> - Compute section: RunPod (non-Azure) is now a working option alongside the Azure plan above.
+## V2 roadmap (updated 2026-11-29): confirmed results, hypotheses, proposed work
+
+**Provisional designations (Brendan, 2026-11-29; open to review, not final):**
+- **Model:** **MedGemma 27B** is the primary V2 model; **MedGemma 4B** is the smaller-model comparison.
+- **Training data:** **SD-Bench's real MIMIC cases** (official 163-case train split) are the intended primary training
+  dataset. **Blocked** on Brendan's PhysioNet credentialing, the Azure human-review opt-out (gpt-5 judge/gatekeeper)
+  and a compliant compute location. See [`sdbench_mimic_access_blockers.md`](sdbench_mimic_access_blockers.md) and
+  [`sdbench_azure_switch.md`](sdbench_azure_switch.md) §3.
+- **External benchmark:** **AgentClinic-MedQA** is the out-of-distribution benchmark. The 138 test cases stay
+  **sealed**. RL adapters trained on its validation cases (2026-11-29) are disposable feasibility artifacts.
+- **Not changed without Brendan's approval:** the primary experimental design (arms A/B/C, splits, reward).
+
+### Confirmed (measured 2026-11-29)
+
+- **27B multi-turn LoRA GRPO is feasible on one RunPod 4× H100 SXM node.** SkyRL `6279604`, AgentClinic validation
+  cases, self-hosted Qwen3-8B env.
+  - Rollouts, reward, FSDP updates and LoRA weight sync all work.
+  - Recovery after a SIGKILL resumed from the step-4 checkpoint and completed steps 5–12.
+  - ~85 s per step at 48 episodes; peak 77.4 / 80 GiB with KL; KL 0.003–0.006; grad norm 0.06–0.17; rollout/trainer
+    log-prob gap 0.03–0.05.
+  - **~$46 per 100 steps**; ~$68 spent after the cap was set (~$84 since launch).
+  - Details: [`cloud/feasibility_2026-11-29.md`](cloud/feasibility_2026-11-29.md); stack:
+    [`cloud/runpod_stack.md`](cloud/runpod_stack.md).
+- **Prompting-only baselines, 50 AgentClinic validation cases, frozen chat protocol, k = 1:**
+  - **27B 0.64 vs 4B 0.26**: paired +0.38 (95% CI +0.22 to +0.54), McNemar p = 6.6e-5. It holds at +0.37 after
+    excluding diagnosis-leak episodes.
+  - 27B: tests in 100% of cases (4B 38%), autonomous commits 82% (4B 34%), no repeats.
+  - 4B native protocol: 0.08, dominated by interface failures (0.29 given completion).
+  - See [`agentclinic_runs/baseline_comparison.md`](agentclinic_runs/baseline_comparison.md).
+- **Adapter-only checkpointing implemented and CPU-tested** (`V2/skyrl/adapter_ckpt.py`, opt-in `ADAPTER_ONLY_CKPT=1`):
+  a save/kill/reload/continue run equals an uninterrupted run bitwise on CPU. **Not yet validated on FSDP2 GPUs.**
+
+### Hypotheses (not yet tested)
+
+- **The 4B-only rollout/trainer log-prob gap (0.16)** comes from vLLM 0.33's FlashAttention-3 decode kernels at head
+  dimension 256.
+  - Ruled out offline: sliding window, attention implementation, EOS handling, the extra vocabulary rows, the vLLM
+    decode and LoRA paths on vLLM 0.20, and the VLM branch.
+  - The 27B (head dimension 128) is unaffected.
+- **27B's advantage is broader, not more targeted, gathering.** Per-test hit and "normal readings" rates equal 4B's
+  (0.33 vs 0.35); it orders 4× the tests, giving coverage 0.54 vs 0.14. Heuristic, unvalidated:
+  [`agentclinic_runs/gathering_analysis.md`](agentclinic_runs/gathering_analysis.md).
+- **27B has less RL headroom than 4B on AgentClinic** (V1 refill-triage lesson). To be measured with the probes below.
+- **The Qwen3-8B judge may reward hedged, multi-candidate diagnoses.** If so, plain GRPO will learn to hedge, V1's
+  diagnostics pattern.
+
+### Proposed, in priority order (nothing paid without approval)
+
+**Engineering (offline first):**
+1. **Adapter-only checkpoints:** GPU validation on the next pod session. Run the SIGKILL test with
+   `ADAPTER_ONLY_CKPT=1` and compare metrics after resume against a full-checkpoint resume. Implementation done.
+2. **Stack documentation:** done ([`cloud/runpod_stack.md`](cloud/runpod_stack.md)). Re-capture it if the stack
+   changes.
+3. **4B log-prob gap:** a 10-minute pod test with `VLLM_FLASH_ATTN_VERSION=2` / `TRITON_ATTN`. Until resolved, treat
+   4B RL results as suspect.
+4. **Memory and overlap:** keep KL as a pre-registered method choice. Implement the reference forward with the LoRA
+   adapter disabled (no separate reference model), and give the env model more batch room. Async off-policy training
+   only on an 8-GPU node, with pre-registered off-policy correction. See
+   [`cloud/memory_and_overlap.md`](cloud/memory_and_overlap.md).
+5. **Simulator and judge validation** (leakage, clinical fidelity, judge κ and exploit probes, with a pre-registered
+   decision rule): [`agentclinic_runs/simulator_validation_plan.md`](agentclinic_runs/simulator_validation_plan.md).
+   Mostly offline plus Agustina's labels; a gate before any RL result is reported.
+
+**Science:**
+6. **Latent-support and gathering-headroom probes for 4B and 27B:** support@12, adaptive support, counterfactual
+   full-record ceiling, a "should have stopped by" turn, and relevance. Validation cases only:
+   [`agentclinic_runs/headroom_probes.md`](agentclinic_runs/headroom_probes.md).
+7. **Reporting in four separate layers:** protocol adherence, gathering, commitment, diagnostic accuracy, each with
+   its own denominator.
+
+**Data access (Brendan):**
+8. PhysioNet credential → MIMIC-IV-Ext-SDBench on Spark only.
+9. Azure modified-abuse-monitoring approval (organisational email).
+10. A compliant compute location for MIMIC: a US region, plus a DUA check on third-party GPU hosts.
 
 ## Goal
 

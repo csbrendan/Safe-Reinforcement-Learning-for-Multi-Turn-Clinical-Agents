@@ -104,9 +104,24 @@ This matches the earlier $45–50 estimate made from the smoke test.
 - the trainer's handling of the re-saved 4B text checkpoint: tied embeddings under FSDP plus LoRA, and the
   transformers-5 config format.
 
-**Next test** (~10 min, next time a pod is up): the 4B smoke with `VLLM_ATTENTION_BACKEND=TRITON_ATTN`. If the gap
-drops, it's the kernel. If it doesn't, dump per-token rollout and trainer log-probs. 27B, the target model, is not
-affected.
+**Further offline tests (Spark 2, after the pod work, no pod time):**
+- **vLLM LoRA path:** a zero-initialised r32 / α64 all-linear adapter attached in vLLM 0.20 decode, rescored by HF:
+  0.0229 mean, the same as without LoRA. Ruled out on vLLM 0.20.
+- **VLM branch:** both checkpoints are `gemma3_text` / `Gemma3ForCausalLM` with no `vision_config`, so SkyRL's
+  `check_is_vlm` is False for both. Ruled out.
+
+**Leading hypothesis (untested):**
+- On H100 (sm_90), vLLM 0.33's FLASH_ATTN backend uses **FlashAttention-3** Hopper kernels. The 4B has
+  **head_dim 256**; the 27B has 128 and sits at the floor.
+- Spark's GB10 can't run FA3, which would explain why every offline reproduction sits at the floor.
+
+**Next test** (~10 min, next time a pod is up):
+1. The 4B smoke with `VLLM_FLASH_ATTN_VERSION=2`, then `VLLM_ATTENTION_BACKEND=TRITON_ATTN`.
+2. If the gap drops to ~0.03, it's the FA3 head-dim-256 decode path. Then use FA2/Triton for 4B rollouts, or rely on
+   off-policy correction.
+3. If it doesn't drop, dump per-token rollout and trainer log-probs, which points to the trainer side.
+
+27B, the target model, is not affected.
 
 **Formatting note:** SkyRL stitches turns as `<end_of_turn><start_of_turn>user` without the template's newline.
 Both sides see the same IDs, so this is not a mismatch, but it is a deviation from Gemma's template.
