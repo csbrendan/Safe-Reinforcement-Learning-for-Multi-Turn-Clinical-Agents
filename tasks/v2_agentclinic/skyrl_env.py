@@ -8,6 +8,10 @@ conversation, and documented in V2/agentclinic_runs/README.md:
     upstream rewrites the count every turn, which would change the prompt prefix SkyRL has already tokenised;
   * the doctor samples at the trainer's temperature, not 0.05 (the env roles keep 0.05, max_tokens 200);
   * SkyRL, not the env, renders the conversation with the policy's chat template (same as the "chat" format).
+  * the policy's decoded action can carry chat special-token text (the 2026-11-29 27B pilot: every doctor turn ended
+    in a literal "<end_of_turn>"); it is stripped before routing (`clean_action`), so the patient, measurement agent
+    and moderator see the same text as in evaluation, where vLLM stops on the token and never returns it. The policy's
+    own token sequence is unchanged.
 Reward: 1.0 if the moderator's reply .lower() == "yes" (official strict scoring), else 0.0; no diagnosis by the
 final turn = 0.0; an env-model error ends the episode with 0.0 and is recorded (never retried silently).
 
@@ -129,7 +133,7 @@ class AgentClinicEnv(BaseTextEnv):
 
     def step(self, action: str):
         self.turns += 1
-        d = ws(action)
+        d = ws(clean_action(action))
         k, self.k = self.k, self.k + 1
         self.ep.infs = self.k
         try:
@@ -153,6 +157,16 @@ class AgentClinicEnv(BaseTextEnv):
             out.update({f"commit_{c}": float(r["commitment"] == c) for c in ("autonomous", "forced", "none")})
             out["error"] = float(r["outcome"] == "error")
         return out
+
+
+SPECIAL_TOKEN_TEXT = ("<end_of_turn>", "<start_of_turn>", "<eos>", "<bos>", "<pad>")
+
+
+def clean_action(action: str) -> str:
+    """Remove chat special-token text from a decoded policy turn (see module docstring)."""
+    for t in SPECIAL_TOKEN_TEXT:
+        action = action.replace(t, " ")
+    return action.strip()
 
 
 def register_env() -> None:

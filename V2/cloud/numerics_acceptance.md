@@ -52,11 +52,10 @@ values.
 
 ## 4. Correction policy
 
-1. **Fix the numerics first.** The 4B gap (0.16) is tested with FA2 and Triton before any TIS is relied on
-   (`next_session_numerics.sh` stage A). If either brings 4B within the "accept" band, use that backend for 4B
-   rollouts and record it.
+1. **Fix the numerics first.** *(4B deprioritized 2026-11-29: the 4B gap of 0.16 and its FA2/Triton test are
+   parked until Brendan asks.)* For 27B, `validation_session_27b.sh` N1 checks the default backend against §3.
 2. **Token TIS as a guard:** `TIS=token TIS_CAP=2.0`, i.e. `off_policy_correction.tis_ratio_type=token`,
-   `token_tis_ratio_clip_high=2.0`. Turn it on only once stage B shows it doesn't materially distort 27B updates:
+   `token_tis_ratio_clip_high=2.0`. Turn it on only once N1 (`validation_session_27b.sh`) shows it doesn't materially distort 27B updates:
    - both TIS distortion metrics in the "accept" band;
    - and paired TIS-on vs TIS-off runs agree within run-to-run noise on `policy/policy_kl`, `policy/grad_norm`,
      `policy/policy_entropy` and reward over the first steps.
@@ -65,6 +64,20 @@ values.
    `KL_COEF` and the context caps. Different settings between 4B and 27B are allowed but must be reported.
    `run_skyrl.sh` writes all of them into the `<RUN>.timing` line.
 4. **Report** in methods: backend, FA version, TIS setting, and the per-run mismatch metrics, mean and worst step.
+
+## 4b. Direct weight-sync verification (added 2026-11-29)
+
+A flat mismatch is necessary but not sufficient evidence that vLLM serves the trainer's weights. `SYNC_CHECK=1`
+(`V2/skyrl/sync_check.py`) checks the sync path directly:
+- it hashes the tensors the trainer hands to `save_file` against the written adapter file, at every sync;
+- it snapshots every synced adapter;
+- it dumps each step's batch.
+
+`diagnostics/sync_replay.py` then re-scores step k's recorded rollout tokens in a fresh vLLM loaded with each snapshot.
+The rollout log-probs must match snapshot k−1, within the decode-vs-prefill floor measured at step 1, and be closer to
+it than to k−2 or the initial adapter. A high-LR canary run makes adjacent snapshots separable.
+`diagnostics/integrity_check.py` covers key sets, finiteness and per-sync deltas, Adam/scheduler/RNG state in
+checkpoints, and byte-exact restored weights after resume. Pass criteria: `V2/agentclinic_27b_rl_plan.md` §3.
 
 ## 5. IsoExec and bitwise parity: monitor, don't migrate
 

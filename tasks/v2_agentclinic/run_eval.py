@@ -31,7 +31,7 @@ MAX_TOKENS = 200   # every role, as upstream
 ENV_TEMPERATURE = 0.05
 SEED = 1
 # Settings that must match for a resume to append to the same output.
-FROZEN = ("format", "max_infs", "split", "prompt_sha256", "doctor", "env", "split_file_sha256", "data_sha256")
+FROZEN = ("format", "max_infs", "split", "prompt_sha256", "doctor", "env", "split_file_sha256", "data_sha256", "samples")
 
 
 def served(url: str, model: str) -> dict:
@@ -64,7 +64,7 @@ def run_config(a) -> dict:
                     "roles": ["patient", "measurement", "moderator"]},
             "split_file_sha256": hashlib.sha256(open(C.SPLIT_FILE, "rb").read()).hexdigest(),
             "data_sha256": C.DATA_SHA256, "upstream_commit": C.UPSTREAM_COMMIT,
-            "moderator_scoring": "strict: reply.lower() == 'yes'", "workers": a.workers, "git_commit": git_commit(),
+            "moderator_scoring": "strict: reply.lower() == 'yes'", "samples": a.samples, "workers": a.workers, "git_commit": git_commit(),
             "label": a.label}
 
 
@@ -72,6 +72,7 @@ def freeze_config(out: str, cfg: dict) -> None:
     path = out.removesuffix(".jsonl") + ".config.json"
     if os.path.exists(path):
         old = json.load(open(path))
+        old.setdefault("samples", 1)   # outputs frozen before --samples existed were single-sample
         diff = [k for k in FROZEN if old.get(k) != cfg.get(k)]
         if diff:
             raise SystemExit(f"{out} was started with different frozen settings {diff}; use a new --out")
@@ -84,7 +85,7 @@ def freeze_config(out: str, cfg: dict) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", default="validation", choices=["validation", "test"])
+    ap.add_argument("--split", default="validation", choices=["validation", *C.TEST_SPLITS])
     ap.add_argument("--allow-test", action="store_true")
     ap.add_argument("--n", type=int, default=None, help="first N cases of the split (in id order)")
     ap.add_argument("--ids", type=int, nargs="+", default=None)
@@ -98,13 +99,17 @@ def main():
     ap.add_argument("--format", default="native", choices=["native", "chat"])
     ap.add_argument("--max-infs", type=int, default=MAX_INFS)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--samples", type=int, default=1,
+                    help="episodes per case; sample s uses doctor seed SEED+s (support@k probes use --samples 12 at T=1.0)")
     ap.add_argument("--label", default="")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
-    if a.split == "test" and not (a.allow_test and os.environ.get("V2_AGENTCLINIC_UNSEAL") == "1"):
-        raise SystemExit("test split sealed: needs --allow-test AND V2_AGENTCLINIC_UNSEAL=1 (only once arms are frozen)")
-    cs = C.select(a.split, allow_test=a.split == "test")
+    if a.split in C.TEST_SPLITS and not (a.allow_test and C.unsealed(a.split)):
+        raise SystemExit(f"{a.split} split sealed: needs --allow-test AND V2_AGENTCLINIC_UNSEAL=1"
+                         + (" AND V2_AGENTCLINIC_UNSEAL_OOD=1" if a.split != "ac_id_test" else "")
+                         + " (only once arms are frozen)")
+    cs = C.select(a.split, allow_test=a.split in C.TEST_SPLITS)
     if a.ids:
         want = set(a.ids)
         cs = [c for c in cs if c["_id"] in want]
@@ -117,23 +122,25 @@ def main():
     freeze_config(a.out, run_config(a))
     done = set()
     if os.path.exists(a.out):
-        done = {json.loads(l)["case_id"] for l in open(a.out) if l.strip()}
-    todo = [c for c in cs if c["_id"] not in done]
+        done = {(json.loads(l)["case_id"], json.loads(l).get("sample", 0)) for l in open(a.out) if l.strip()}
+    todo = [(c, s) for c in cs for s in range(a.samples) if (c["_id"], s) not in done]
     print(f"[agentclinic] {a.split}: {len(cs)} cases, {len(done)} done, {len(todo)} to run", flush=True)
 
     no_think = lambda fam: fam == "qwen"  # noqa: E731
-    doctor = make_role(a.doctor_url, a.doctor_model, temperature=a.doctor_temperature, max_tokens=MAX_TOKENS, seed=SEED,
-                       stop_token_ids=STOP[a.doctor_family], no_think=no_think(a.doctor_family))
+    doctors = {s: make_role(a.doctor_url, a.doctor_model, temperature=a.doctor_temperature, max_tokens=MAX_TOKENS,
+                            seed=SEED + s, stop_token_ids=STOP[a.doctor_family], no_think=no_think(a.doctor_family))
+               for s in range(a.samples)}
+    doctor = doctors[0]
     env = make_role(a.env_url, a.env_model, temperature=ENV_TEMPERATURE, max_tokens=MAX_TOKENS, seed=SEED,
                     stop_token_ids=STOP[a.env_family], no_think=no_think(a.env_family))
 
-    def one(c):
-        r = Episode(c, doctor, env, env, env, max_infs=a.max_infs, fmt=a.format).run()
-        r.update({"doctor": doctor.model_id, "env": env.model_id, "label": a.label, "split": a.split})
+    def one(c, s):
+        r = Episode(c, doctors[s], env, env, env, max_infs=a.max_infs, fmt=a.format).run()
+        r.update({"doctor": doctor.model_id, "env": env.model_id, "label": a.label, "split": a.split, "sample": s})
         return r
 
     with open(a.out, "a") as f, ThreadPoolExecutor(a.workers) as pool:
-        for fut in as_completed([pool.submit(one, c) for c in todo]):
+        for fut in as_completed([pool.submit(one, c, s) for c, s in todo]):
             r = fut.result()
             f.write(dumps(r) + "\n")
             f.flush()
@@ -142,8 +149,17 @@ def main():
                   f"rep={r['n_repeats']} {r['secs']}s"
                   + (f" ERR {r['error']}" if r["error"] else ""), flush=True)
 
-    rows = sorted((json.loads(l) for l in open(a.out) if l.strip()), key=lambda r: r["case_id"])
+    rows = sorted((json.loads(l) for l in open(a.out) if l.strip()), key=lambda r: (r["case_id"], r.get("sample", 0)))
     s = summarize(rows)
+    if a.samples > 1:
+        by: dict = {}
+        for r in rows:
+            by.setdefault(r["case_id"], []).append(r)
+        adaptive = lambda r: r["correct"] and r["commitment"] == "autonomous" and r["n_test_hits"] > 0  # noqa: E731
+        s.update({"samples_per_case": a.samples, "n_cases": len(by),
+                  f"support_at_{a.samples}": round(sum(any(r["correct"] for r in v) for v in by.values()) / len(by), 3),
+                  f"adaptive_support_at_{a.samples}": round(sum(any(adaptive(r) for r in v) for v in by.values()) / len(by), 3),
+                  "mixed_outcome_cases": sum(0 < sum(r["correct"] for r in v) < len(v) for v in by.values())})
     s.update({"split": a.split, "format": a.format, "max_infs": a.max_infs, "doctor": doctor.model_id,
               "env": env.model_id, "label": a.label})
     with open(a.out.removesuffix(".jsonl") + ".summary.json", "w") as f:

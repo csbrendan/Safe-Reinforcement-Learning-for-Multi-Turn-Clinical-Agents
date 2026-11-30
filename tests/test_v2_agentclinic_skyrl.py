@@ -106,3 +106,10 @@ def test_build_rows_validation_only():
     assert len(rows) == 50 and {r["case_id"] for r in rows} == set(split["validation"])
     assert not {r["case_id"] for r in rows} & set(split["test"])
     assert all(r["env_class"] == "agentclinic" for r in rows)
+
+
+def test_special_token_text_never_reaches_env_roles():
+    from tasks.v2_agentclinic.skyrl_env import clean_action
+    assert clean_action('"Any fever?" <end_of_turn>') == '"Any fever?"'
+    assert clean_action('DIAGNOSIS READY: X"<end_of_turn>') == 'DIAGNOSIS READY: X"'
+    assert clean_action("<start_of_turn>model\nhi<eos>") == "model\nhi"

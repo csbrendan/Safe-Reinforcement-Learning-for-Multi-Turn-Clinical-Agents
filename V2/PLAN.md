@@ -30,8 +30,13 @@ submitted 2026-11-07) is a separate track and is NOT blocked by anything here.*
 **Priority change (Brendan, 2026-11-29, later):** **27B is the primary research model.** All 4B engineering,
 numerics debugging and 4B experiments are **deprioritized until explicitly requested**. While PhysioNet access is
 pending, the next substantive work is an **AgentClinic-trained (in-distribution) 27B outcome vs process-aware GRPO
-experiment**, kept separate from the intended SD-Bench→AgentClinic OOD evaluation. Plan, awaiting approval:
-[`agentclinic_27b_rl_plan.md`](agentclinic_27b_rl_plan.md). Where it conflicts with the 4B items below, it supersedes
+experiment**, kept separate from the intended SD-Bench→AgentClinic OOD evaluation. Plan:
+[`agentclinic_27b_rl_plan.md`](agentclinic_27b_rl_plan.md).
+- **Approved:** the validation session, the frozen 70/68 test partition, the four arms A/B0/B/C, and the clinician
+  materials.
+- **Provisional:** the reward constants.
+- **Open:** the KL coefficient (calibration proposed).
+- **No formal RL until the validation results are reviewed.** Where it conflicts with the 4B items below, it supersedes
 them.
 
 ### Confirmed (measured 2026-11-29)
@@ -84,11 +89,15 @@ them.
    - **Attention:** the vLLM backend and FA version are selectable via engine args. vLLM 0.33 has no env var for
      either, and defaults to FA3 on Hopper.
    - **Policy loss:** now set explicitly (SkyRL default `dppo`; today's runs used it).
-   - **Next GPU session:** [`cloud/next_session_numerics.sh`](cloud/next_session_numerics.sh), ~1.7 h, ~$30.
-     - A: 4B with FA3 vs FA2 vs Triton, *before* relying on TIS;
-     - B: 27B TIS-on vs TIS-off distortion check;
-     - C: adapter-only checkpoint SIGKILL recovery.
-   - Settings stay identical across comparable arms. Until A is resolved, treat 4B RL results as suspect.
+   - **Next GPU session (approved 2026-11-29, ~$60, 27B only):**
+     [`cloud/validation_session_27b.sh`](cloud/validation_session_27b.sh).
+     - N1: TIS off/on;
+     - N2: **direct** weight-sync replay plus a canary;
+     - N3: gradient and optimizer integrity;
+     - N4: adapter-only checkpoint recovery;
+     - P1–P3: headroom probes.
+     - The 4B FA2/Triton stage is dropped: 4B is deprioritized, and 4B RL results stay suspect until it is revisited.
+   - Settings stay identical across comparable arms.
    - **IsoExec:** monitor only, no migration (criteria in `numerics_acceptance.md` §5).
 4. **Memory and overlap:** keep KL as a pre-registered method choice. Implement the reference forward with the LoRA
    adapter disabled (no separate reference model), and give the env model more batch room. Async off-policy training

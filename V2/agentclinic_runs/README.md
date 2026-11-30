@@ -111,5 +111,8 @@ multi-turn conversation. They apply to training rollouts only; evaluations keep 
 - **Chat template:** the conversation is rendered with a training-only Gemma chat template that drops the
   role-alternation guard (`V2/skyrl/patch_gemma_template.py`). It is verified byte-identical on alternating
   conversations.
+- **Special-token text (fixed 2026-11-29):** in the 27B pilot, every decoded doctor turn ended in a literal
+  `<end_of_turn>`, which the env roles saw; evaluation never shows it. `skyrl_env.clean_action` now strips it
+  before routing. Pilot rewards were computed before the fix; those adapters were disposable feasibility runs.
 - **Same as the eval protocol:** routing (`Episode.handle` is shared with the eval loop, with a parity test), the
   final-turn note, the 20-turn limit and the strict moderator reward (1 if the reply `.lower() == "yes"`, else 0).

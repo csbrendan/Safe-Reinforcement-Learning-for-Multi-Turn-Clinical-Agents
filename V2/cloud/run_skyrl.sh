@@ -8,6 +8,8 @@
 #        SKY / M (staged local copies, see stage_local.sh)  MAX_GEN (tokens per doctor turn)
 #        ADAPTER_ONLY_CKPT=1 (LoRA-only ckpt)  MISMATCH_METRICS=1|0 (default 1)  TIS=none|token TIS_CAP=2.0
 #        POLICY_LOSS=dppo (SkyRL default; set explicitly)  VLLM_FA_VERSION=2 | VLLM_ATTN_BACKEND=TRITON_ATTN
+#        SYNC_CHECK=1 (direct weight-sync check: adapter snapshot per sync + per-step batch dump; V2/skyrl/sync_check.py)
+#        SEED (trainer.seed, default 42 = SkyRL default)  LR (default 1.0e-5; raise ONLY for the sync canary)
 # Writes $WORK/logs/<RUN>_<STEPS>_<RESUME>.log, .gpu.csv (nvidia-smi every 5 s) and appends <RUN>.timing.
 set -euo pipefail
 WORK="${WORK:-$HOME}"; REPO="$WORK/rl-gains-in-clinical-tasks"; SKY="${SKY:-$WORK/SkyRL}"; PY="$SKY/.venv/bin/python"
@@ -29,8 +31,16 @@ cd "$REPO"; export PYTHONPATH="$REPO" HF_HOME="$WORK/hf" V2_SDBENCH_DIR="$WORK/v
 #   ADAPTER_ONLY_CKPT=1  LoRA-only checkpoints (V2/skyrl/adapter_ckpt.py); validate on FSDP2 GPUs first
 #   MISMATCH_METRICS=1   rollout/trainer mismatch metrics mm/* (V2/skyrl/mismatch_metrics.py); default ON (cheap)
 MISMATCH_METRICS="${MISMATCH_METRICS:-1}"
-if [[ "${ADAPTER_ONLY_CKPT:-0}" == 1 || "$MISMATCH_METRICS" == 1 ]]; then
+#   SYNC_CHECK=1         snapshot every synced LoRA adapter + hash check (V2/skyrl/sync_check.py) and dump each step's
+#                        training batch (rollout tokens + log-probs) for V2/cloud/diagnostics/sync_replay.py
+SYNC_CHECK="${SYNC_CHECK:-0}"; SEED="${SEED:-42}"; LR="${LR:-1.0e-5}"; SYNC_KW=""
+if [[ "${ADAPTER_ONLY_CKPT:-0}" == 1 || "$MISMATCH_METRICS" == 1 || "$SYNC_CHECK" == 1 ]]; then
   export PYTHONPATH="$REPO/V2/skyrl/site:$PYTHONPATH"
+  if [[ "$SYNC_CHECK" == 1 ]]; then
+    export V2_SYNC_CHECK=1 V2_SYNC_SNAPSHOT_DIR="$WORK/sync/${RUN}_${RESUME}"; rm -rf "$V2_SYNC_SNAPSHOT_DIR" "$WORK/export/${RUN}_${RESUME}"
+    SYNC_KW="trainer.dump_data_batch=true trainer.export_path=$WORK/export/${RUN}_${RESUME}"
+    echo "sync check ON: snapshots $V2_SYNC_SNAPSHOT_DIR, batch dumps $WORK/export/${RUN}_${RESUME}/dumped_data"
+  fi
   [[ "${ADAPTER_ONLY_CKPT:-0}" == 1 ]] && export V2_ADAPTER_ONLY_CKPT=1 && echo "adapter-only checkpoints ON"
   [[ "$MISMATCH_METRICS" == 1 ]] && export V2_MISMATCH_METRICS=1 && echo "mismatch metrics ON (policy/loss_metrics/mm/*)"
 fi
@@ -83,9 +93,9 @@ t0=$(date +%s)
 set +e
 "$PY" -m "$ENTRY" \
   data.train_data="['$DATA']" data.val_data="['$DATA']" environment.env_class="$ENV" \
-  trainer.algorithm.advantage_estimator=grpo trainer.algorithm.policy_loss_type=$POLICY_LOSS $KL $OPC $ENGINE_LEN $ATTN_KW \
+  trainer.algorithm.advantage_estimator=grpo trainer.algorithm.policy_loss_type=$POLICY_LOSS $KL $OPC $ENGINE_LEN $ATTN_KW $SYNC_KW trainer.seed=$SEED \
   trainer.policy.model.path="$MODEL" \
-  trainer.policy.model.lora.rank=32 trainer.policy.model.lora.alpha=64 trainer.policy.optimizer_config.lr=1.0e-5 \
+  trainer.policy.model.lora.rank=32 trainer.policy.model.lora.alpha=64 trainer.policy.optimizer_config.lr=$LR \
   trainer.strategy=fsdp trainer.placement.colocate_all=true \
   trainer.placement.policy_num_gpus_per_node=$NT trainer.placement.ref_num_gpus_per_node=$NT \
   generator.inference_engine.backend=vllm generator.inference_engine.num_engines=$(( NT / TP )) \
@@ -104,7 +114,7 @@ set +e
   trainer.log_path="$WORK/logs/skyrl" "${@}" > "$LOG" 2>&1
 rc=$?
 set -e
-echo "$(date -Is) run=$RUN env=$ENV model=$(basename "$MODEL") steps=$STEPS resume=$RESUME nt=$NT tp=$TP kl=$KL_COEF tis=$TIS:$TIS_CAP loss=$POLICY_LOSS fa=${VLLM_FA_VERSION:-default} attn=${VLLM_ATTN_BACKEND:-default} rc=$rc wall_s=$(( $(date +%s) - t0 ))" \
+echo "$(date -Is) run=$RUN env=$ENV model=$(basename "$MODEL") steps=$STEPS resume=$RESUME nt=$NT tp=$TP kl=$KL_COEF tis=$TIS:$TIS_CAP loss=$POLICY_LOSS fa=${VLLM_FA_VERSION:-default} attn=${VLLM_ATTN_BACKEND:-default} seed=$SEED lr=$LR sync_check=$SYNC_CHECK rc=$rc wall_s=$(( $(date +%s) - t0 ))" \
   | tee -a "$WORK/logs/$RUN.timing"
 [[ -f "$CKPT/latest_ckpt_global_step.txt" ]] && echo "latest ckpt step: $(cat "$CKPT/latest_ckpt_global_step.txt")"
 du -sh "$CKPT" 2>/dev/null || true
