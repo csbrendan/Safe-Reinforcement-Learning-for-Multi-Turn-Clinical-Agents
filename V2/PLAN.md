@@ -27,6 +27,13 @@ submitted 2026-11-07) is a separate track and is NOT blocked by anything here.*
   **sealed**. RL adapters trained on its validation cases (2026-11-29) are disposable feasibility artifacts.
 - **Not changed without Brendan's approval:** the primary experimental design (arms A/B/C, splits, reward).
 
+**Priority change (Brendan, 2026-11-29, later):** **27B is the primary research model.** All 4B engineering,
+numerics debugging and 4B experiments are **deprioritized until explicitly requested**. While PhysioNet access is
+pending, the next substantive work is an **AgentClinic-trained (in-distribution) 27B outcome vs process-aware GRPO
+experiment**, kept separate from the intended SD-Bench→AgentClinic OOD evaluation. Plan, awaiting approval:
+[`agentclinic_27b_rl_plan.md`](agentclinic_27b_rl_plan.md). Where it conflicts with the 4B items below, it supersedes
+them.
+
 ### Confirmed (measured 2026-11-29)
 
 - **27B multi-turn LoRA GRPO is feasible on one RunPod 4× H100 SXM node.** SkyRL `6279604`, AgentClinic validation
