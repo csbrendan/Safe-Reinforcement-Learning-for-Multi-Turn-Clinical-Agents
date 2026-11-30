@@ -4,7 +4,7 @@
 # Estimated: stage A ~25 min, B ~30 min, C ~30 min, plus ~15 min staging => ~1.7 h ~ $30 at $17.59/hr.
 # Usage: WORK=/workspace SKY=/root/local/SkyRL M=/root/local/models bash V2/cloud/next_session_numerics.sh A|B|C
 #   A  4B log-prob gap: FA3 (default) vs FA2 vs TRITON_ATTN, 1 step each, TIS off, mismatch metrics on
-#   B  27B TIS distortion: TIS off vs TIS token cap 2.0, 4 steps each, same seed/data, KL 0.001
+#   B  27B mismatch + TIS distortion + sync/grad integrity: TIS off vs TIS token cap 2.0, 10 steps each, same seed/data, KL 0.001
 #   C  27B adapter-only checkpoint recovery: 6 steps, ckpt every 2, SIGKILL mid-step 4, resume, compare ckpt size
 # Readout: python V2/cloud/skyrl_step_metrics.py <logs> (mm/* columns), against V2/cloud/numerics_acceptance.md
 set -euo pipefail
@@ -20,9 +20,9 @@ case "${1:?stage A|B|C}" in
     python3 "$D/skyrl_step_metrics.py" "$WORK"/logs/num4b_*_1_none.log
     echo "Decision: a backend with mm/abs_logp_diff_mean <= 0.05 becomes the 4B rollout backend (record it)." ;;
   B)
-    run $COMMON27 RUN=num27b_tis_off STEPS=4 CKPT_INT=-1 TIS=none
-    run $COMMON27 RUN=num27b_tis_on  STEPS=4 CKPT_INT=-1 TIS=token TIS_CAP=2.0
-    python3 "$D/skyrl_step_metrics.py" "$WORK"/logs/num27b_tis_*_4_none.log
+    run $COMMON27 RUN=num27b_tis_off STEPS=10 CKPT_INT=-1 TIS=none
+    run $COMMON27 RUN=num27b_tis_on  STEPS=10 CKPT_INT=-1 TIS=token TIS_CAP=2.0
+    python3 "$D/skyrl_step_metrics.py" "$WORK"/logs/num27b_tis_*_10_none.log
     echo "Accept TIS if mm/tis_loss_rel_change <= 0.02, mm/tis_weight_abs_dev <= 0.05, and KL/grad-norm/entropy/reward"
     echo "agree within run-to-run noise (rollouts are sampled independently, so compare the distributions, not steps)." ;;
   C)

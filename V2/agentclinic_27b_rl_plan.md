@@ -98,12 +98,24 @@ Runs on Spark 2 (Qwen3-8B via `V2/agentclinic_runs/serve_spark2_nogov.sh`), vali
 7. **Pre-registration commit:** this file plus the frozen reward constants, gates, stopping rules and analysis script,
    committed before any training step.
 
-## 3. Phase 1: one GPU session (RunPod 4× H100, ~3 h, ~$55)
+## 3. Phase 1: one GPU session (RunPod 4× H100, ~3.5 h, ~$60). **First technical priority; hard gate.**
+
+**Principle:**
+- Numerical agreement between the rollout and training engines is a **scientific-validity requirement**, not an
+  optimization.
+- Until N1 to N3 pass, no RL outcome can be attributed to the reward or the algorithm, and **no formal 27B experiment
+  starts**.
+- The 27B gap of 0.03–0.05 is encouraging but **not yet shown to be harmless**.
+- Bitwise parity is not the goal. The goal is a residual mismatch that is *demonstrably controlled*: small, flat over
+  training, and corrected without distorting updates.
 
 | Item | What | Pass |
 |---|---|---|
-| N1 | **27B TIS validation** (`next_session_numerics.sh` B): 4 steps TIS off vs TIS token, cap 2.0, same seed and data | `numerics_acceptance.md` §3: abs Δlogp ≤ 0.05, k3 ≤ 0.005, ESS_token ≥ 0.95; TIS distortion ≤ 0.02 / ≤ 0.05; KL, grad norm, entropy and reward within run-to-run spread |
-| N2 | **Adapter-only checkpoint recovery** (stage C): SIGKILL mid-step 4, resume | resumes at step 2 or 4, completes step 6, checkpoint ≈ 1 GB (vs 56 GB), post-resume metrics within the uninterrupted run's spread |
+| N1 | **27B mismatch and TIS validation** (`next_session_numerics.sh` B): **10 steps** each, TIS off vs TIS token cap 2.0, same seed and data | `numerics_acceptance.md` §3 on mean *and* worst step: abs Δlogp ≤ 0.05, k3 mismatch KL ≤ 0.005, ratio p01/p99 within 0.7/1.5, TIS clip fraction ≤ 0.5%, ESS_token ≥ 0.95; TIS distortion ≤ 0.02 / ≤ 0.05; KL, grad norm, entropy and reward within run-to-run spread |
+| N1b | **Mismatch flat while the policy moves** (from N1 logs; no new code) | abs Δlogp and k3 show no upward trend over 10 steps while `policy/policy_kl` grows. That is the evidence the mismatch is numerical, not stale weights. |
+| N2 | **Weight-sync integrity** (from N1 logs) | same as N1b: if vLLM kept stale weights after a sync, the rollout/trainer gap would grow with policy KL. Plus `[sync]` timings present every step, and the vLLM LoRA version increments |
+| N3 | **Gradient and optimizer integrity** | grad norm finite and nonzero every step; the adapter delta (step-2 vs step-4 checkpoint) is nonzero and only LoRA keys change (the base is frozen by design; checked from the checkpoint key set); no NaN/Inf in loss or log-probs |
+| N4 | **Adapter-only checkpoint recovery** (stage C): SIGKILL mid-step 4, resume | resumes at step 2 or 4, completes step 6, checkpoint ≈ 1 GB (vs 56 GB). Optimizer, scheduler and RNG restored: the resumed step's LR and Adam step count equal the uninterrupted run's; post-resume KL, grad norm and reward within its spread |
 | P1 | **Latent support@12** at T = 1.0 on the 50 validation cases (600 episodes) | reported; feeds G4 |
 | P2 | **Gathering headroom:** C0 blind, C1 own policy (k = 4), C2 full record, C3 tests-only, on the 50 validation cases | reported; feeds G4 |
 | P3 | **Stopping probe:** re-ask for the diagnosis at each turn prefix of the C1 transcripts | gives each case's "should have stopped by" turn |
@@ -117,8 +129,8 @@ Runs on Spark 2 (Qwen3-8B via `V2/agentclinic_runs/serve_spark2_nogov.sh`), vali
 
 | Gate | Criterion | If it fails |
 |---|---|---|
-| G1 numerics | N1 passes, or passes with TIS on | stop; don't train 27B until resolved (no migration; see `numerics_acceptance.md` §5) |
-| G2 checkpoints | N2 passes | train with full checkpoints at 2× the interval (+~$5 per run); fix offline |
+| G1 numerics and integrity | N1–N3 all pass, with or without TIS | **stop**; don't train 27B until resolved. Diagnose offline first; a backend change is allowed, a framework migration isn't (`numerics_acceptance.md` §5) |
+| G2 checkpoints | N4 passes | train with full checkpoints at 2× the interval (+~$5 per run); fix offline |
 | G3 judge | `simulator_validation_plan.md` §3.5: κ ≥ 0.7 vs clinician, FP ≤ 10%, no multi-candidate advantage; leak < 2% after mitigation | switch to the validated second judge for training, or harden the moderator prompt (documented deviation); re-probe |
 | G4 headroom | **support@12 − greedy ≥ 0.10** *and* **C2 − C1 ≥ 0.05** (information the model fails to gather but could use) | if both fail, write it up as a V1 refill-triage-style *saturated init* result and **don't train**. If only C2 − C1 fails, gains would be sharpening, not gathering: bring it to Brendan before training |
 | G4b gathering matters | **C2 − C0 ≥ 0.10** | if it fails, AgentClinic-MedQA is mostly recall (MedQA contamination), and a gathering-credit comparison can't pay off. Report it; ask Brendan |
@@ -248,14 +260,14 @@ then seeds 2–3.
 | Phase | Pod time | Cost | Notes |
 |---|---|---|---|
 | 0 offline | 0 | $0 | Spark 2 + Agustina's labels; ~2–4 days of work |
-| 1 validation session | ~3 h | ~$55 | N1, N2, P1–P3, J2; staging included |
+| 1 validation session | ~3.5 h | ~$60 | N1–N4 first, then P1–P3, J2; staging included |
 | Gate review | | | Brendan decides |
 | 2a pilot: B and C seed 1 | ~4 h | ~$70 | 2 × (60 steps ≈ 1.5 h + startup) |
 | Pilot review | | | Brendan decides |
 | 2b seeds 2–3 | ~8 h | ~$140 | 4 runs |
 | 3 eval | ~2 h | ~$35 | 13 checkpoint evals, k = 1 + k = 4, plus probes on AC-ID test for subset labels |
 | Contingency 15% | | ~$45 | one failed run or reruns |
-| **Total requested** | **~17 h** | **≈ $345** | B0 arm, if approved: +~$105 for 3 seeds |
+| **Total requested** | **~17.5 h** | **≈ $350** | B0 arm, if approved: +~$105 for 3 seeds |
 
 - **Sequencing:** one run per pod at a time; no extra instances without approval. The pod is stopped between phases.
   Every training run starts as a fresh first-init, per the NCCL lesson.
@@ -284,5 +296,5 @@ then seeds 2–3.
 - **D2:** reward constants c_q = 0.005, c_t = 0.015, λ = 0.2; add our own cost to AgentClinic. *Recommended.*
 - **D3:** include arm B0 (no cost)? *Recommended: no by default; yes if the budget allows.*
 - **D4:** KL coefficient 0.001 (feasibility-validated) vs V1's 0.02. *Recommended: 0.001, pre-registered.*
-- **D5:** approve the Phase 1 session (~$55) now. Phase 2 and 3 (~$290) are approved only after the gate review.
+- **D5:** approve the Phase 1 session (~$60) now. Phase 2 and 3 (~$290) are approved only after the gate review.
 - **D6:** ask Agustina for judge pairs (~120), the test-hit labels (100) and blinded acuity labels (119 cases).
