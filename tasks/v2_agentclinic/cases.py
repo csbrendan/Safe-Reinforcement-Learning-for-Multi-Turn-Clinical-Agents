@@ -14,6 +14,15 @@ NEJM cases are not used: the text is NEJM copyright (project rule: no NEJM-licen
 
     PYTHONPATH=$PWD python -m tasks.v2_agentclinic.cases freeze      # writes V2/agentclinic_split.json once
     PYTHONPATH=$PWD python -m tasks.v2_agentclinic.cases check       # verifies file hash and split
+    PYTHONPATH=$PWD python -m tasks.v2_agentclinic.cases partition   # writes V2/agentclinic_test_partition.json once
+
+Test partition (approved by Brendan 2026-11-29, decision D1 in V2/agentclinic_27b_rl_plan.md): the 138 sealed test
+cases are split once, by normalised-diagnosis group with a seeded shuffle, into
+  * ac_id_test  (~half): held-out test for experiments TRAINED on AgentClinic (track AC-ID);
+  * ood_reserve (~half): reserved for SD-Bench-trained checkpoints (track SD->AC OOD). Never used by AC-ID.
+Only diagnosis strings are read to form the groups, as in the validation/test split. The partition file records the
+SHA-256 of the split file it partitions. Every test split stays sealed: ac_id_test needs allow_test plus
+V2_AGENTCLINIC_UNSEAL=1; ood_reserve and the combined "test" additionally need V2_AGENTCLINIC_UNSEAL_OOD=1.
 """
 from __future__ import annotations
 
@@ -29,6 +38,9 @@ DATA_FILE = "agentclinic_medqa_extended.jsonl"
 DATA_SHA256 = "d35d276481f3810f0fcb920c72f10b629ec4266d85ce5f8db1ae56467c9a5a34"
 UPSTREAM_COMMIT = "b6fbe22"
 SPLIT_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "V2", "agentclinic_split.json")
+PARTITION_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "V2", "agentclinic_test_partition.json")
+PARTITION_SEED = 20261130
+TEST_SPLITS = ("test", "ac_id_test", "ood_reserve")
 SMOKE_USED = (0, 3, 4)
 SEED = 20261129
 N_VAL = 50
@@ -117,19 +129,79 @@ def check(path: str = SPLIT_FILE, data_dir: str = DATA_DIR) -> dict:
     return rec
 
 
-def select(split: str, allow_test: bool = False, path: str = SPLIT_FILE, data_dir: str = DATA_DIR) -> list[dict]:
-    if split == "test" and not allow_test:
-        raise SystemExit("the AgentClinic test split is sealed until all arms are frozen (pass allow_test only then)")
+def make_partition(cases: list[dict], test_ids: list[int], seed: int = PARTITION_SEED) -> dict:
+    by_id = {c["_id"]: c for c in cases}
+    groups: dict[str, list[int]] = {}
+    for i in test_ids:
+        groups.setdefault(" ".join(norm_words(osce(by_id[i])["Correct_Diagnosis"])), []).append(i)
+    order = sorted(groups)
+    random.Random(seed).shuffle(order)
+    ac: list[int] = []
+    for g in order:
+        if len(ac) >= len(test_ids) // 2:
+            break
+        ac += groups[g]
+    ac_set = set(ac)
+    return {"ac_id_test": sorted(ac), "ood_reserve": sorted(i for i in test_ids if i not in ac_set)}
+
+
+def partition(out: str = PARTITION_FILE, path: str = SPLIT_FILE, data_dir: str = DATA_DIR) -> dict:
+    if os.path.exists(out):
+        raise SystemExit(f"{out} already exists: the test partition is frozen. Delete it only with Brendan's OK.")
     rec = check(path, data_dir)
-    ids = set(rec["splits"][split])
+    p = make_partition(load_cases(data_dir), rec["splits"]["test"])
+    out_rec = {"partitions": "test", "split_file_sha256": hashlib.sha256(open(path, "rb").read()).hexdigest(),
+               "seed": PARTITION_SEED, "rules": "grouped by normalised diagnosis; seeded shuffle; ac_id_test filled "
+               "to >= half of test", "approved": "Brendan 2026-11-29 (D1)", "splits": p}
+    with open(out, "w") as f:
+        json.dump(out_rec, f, indent=1)
+    return out_rec
+
+
+def check_partition(path: str = SPLIT_FILE, ppath: str = PARTITION_FILE, data_dir: str = DATA_DIR) -> dict:
+    rec = check(path, data_dir)
+    with open(ppath) as f:
+        prec = json.load(f)
+    if prec["split_file_sha256"] != hashlib.sha256(open(path, "rb").read()).hexdigest():
+        raise ValueError("test partition was made from a different split file")
+    a, o = set(prec["splits"]["ac_id_test"]), set(prec["splits"]["ood_reserve"])
+    if a & o or (a | o) != set(rec["splits"]["test"]):
+        raise ValueError("test partition does not exactly cover the test split")
+    return prec
+
+
+def unsealed(split: str) -> bool:
+    if split not in TEST_SPLITS:
+        return True
+    ok = os.environ.get("V2_AGENTCLINIC_UNSEAL") == "1"
+    if split in ("test", "ood_reserve"):
+        ok = ok and os.environ.get("V2_AGENTCLINIC_UNSEAL_OOD") == "1"
+    return ok
+
+
+def select(split: str, allow_test: bool = False, path: str = SPLIT_FILE, data_dir: str = DATA_DIR,
+           ppath: str = PARTITION_FILE) -> list[dict]:
+    if split in TEST_SPLITS and not allow_test:
+        raise SystemExit(f"the AgentClinic {split} split is sealed until all arms are frozen (pass allow_test only then)")
+    rec = check(path, data_dir)
+    if split in ("ac_id_test", "ood_reserve"):
+        ids = set(check_partition(path, ppath, data_dir)["splits"][split])
+    else:
+        ids = set(rec["splits"][split])
     return [c for c in load_cases(data_dir) if c["_id"] in ids]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["freeze", "check"])
+    ap.add_argument("cmd", choices=["freeze", "check", "partition"])
     a = ap.parse_args()
+    if a.cmd == "partition":
+        p = partition() if not os.path.exists(PARTITION_FILE) else check_partition()
+        print(json.dumps({k: len(v) for k, v in p["splits"].items()}))
+        return
     rec = freeze() if a.cmd == "freeze" else check()
+    if os.path.exists(PARTITION_FILE):
+        check_partition()
     s = rec["splits"]
     print(json.dumps({k: len(v) for k, v in s.items()}), "excluded:", s["excluded_leaky"])
 

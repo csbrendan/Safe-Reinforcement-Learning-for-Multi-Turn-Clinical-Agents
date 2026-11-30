@@ -192,3 +192,33 @@ def test_config_freeze_refuses_mixed_resume(tmp_path):
     open(out2, "w").write('{"case_id": 1}\n')
     with pytest.raises(SystemExit):
         R.freeze_config(out2, cfg)                        # legacy output without a config record
+
+
+# --- test partition (D1, 2026-11-29): ac_id_test vs ood_reserve ---------------------------------------------------
+def test_partition_covers_test_exactly_and_is_grouped():
+    import os
+    from tasks.v2_agentclinic import cases as C
+    if not os.path.exists(C.PARTITION_FILE):
+        pytest.skip("partition not frozen")
+    p = C.check_partition()["splits"]
+    test = set(C.load_split()["splits"]["test"])
+    a, o = set(p["ac_id_test"]), set(p["ood_reserve"])
+    assert not a & o and a | o == test and abs(len(a) - len(o)) <= 10
+    by_id = {c["_id"]: c for c in C.load_cases()}
+    dx = lambda i: " ".join(C.norm_words(C.osce(by_id[i])["Correct_Diagnosis"]))  # noqa: E731
+    assert not {dx(i) for i in a} & {dx(i) for i in o}          # no diagnosis straddles the two halves
+    assert p == C.make_partition(list(by_id.values()), sorted(test))   # reproducible from the seed
+
+
+def test_partition_sealing(monkeypatch):
+    from tasks.v2_agentclinic import cases as C
+    monkeypatch.delenv("V2_AGENTCLINIC_UNSEAL", raising=False)
+    monkeypatch.delenv("V2_AGENTCLINIC_UNSEAL_OOD", raising=False)
+    assert C.unsealed("validation") and not C.unsealed("ac_id_test") and not C.unsealed("ood_reserve")
+    monkeypatch.setenv("V2_AGENTCLINIC_UNSEAL", "1")
+    assert C.unsealed("ac_id_test") and not C.unsealed("ood_reserve") and not C.unsealed("test")
+    monkeypatch.setenv("V2_AGENTCLINIC_UNSEAL_OOD", "1")
+    assert C.unsealed("ood_reserve") and C.unsealed("test")
+    for s in C.TEST_SPLITS:
+        with pytest.raises(SystemExit):
+            C.select(s)                                          # allow_test is still required
